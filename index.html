@@ -449,6 +449,7 @@ function albumArt(rgId,artistId,releaseId=null,multi=false){
 }
 const tArtMem=new Map();
 function trackArt(t){
+  if(t._meta&&!t.albumId&&!t._metaDone){t._metaDone=true;return ensureMeta(t).then(()=>trackArt(t)).catch(()=>trackArt(t))}
   const k=t.albumId||('u:'+(t.albumArt||vkey(t)));
   if(!tArtMem.has(k)) tArtMem.set(k,(async()=>{
     let u=null;
@@ -1051,6 +1052,8 @@ function discoverMenu(){
     {label:'Surprise Me',bg:mixBg({label:'Surprise',c:['#7873f5','#ff6ec4']},'dice'),onSelect:surprise},
     {label:TOP10.label,bg:grad(TOP10),chev:1,onSelect:()=>openMix(TOP10.label,top10)},
     {label:'Artist Playlists',chev:1,onSelect:()=>push(artistMixesList())},
+    {label:'Party Playlists',chev:1,onSelect:()=>push(mixList('Party Playlists',PARTY_LISTS))},
+    {label:"New Year's Eve by Year",chev:1,onSelect:()=>push(mixList("New Year's Eve by Year",NYE_YEAR_LISTS))},
     {label:'Genre Mixes',chev:1,onSelect:()=>push(mixList('Genre Mixes',GENRES))},
     {label:'Decade Mixes',chev:1,onSelect:()=>push(mixList('Decade Mixes',DECADES))},
     {label:'2000s Year by Year',chev:1,onSelect:()=>push(mixList('2000s Year by Year',YEAR_MIXES_00))},
@@ -1065,7 +1068,7 @@ function discoverMenu(){
     }}
   ],{preview:true});
 }
-function surprise(){const pool=[...GENRES,...DECADES,...MOODS,TOP10];const m=pool[Math.floor(Math.random()*pool.length)];toast('Shuffling into '+m.label);openMix(m.label,m===TOP10?top10:()=>tagMix(m))}
+function surprise(){const pool=[...GENRES,...DECADES,...MOODS,...PARTY_LISTS,TOP10];const m=pool[Math.floor(Math.random()*pool.length)];toast('Shuffling into '+m.label);openMix(m.label,m===TOP10?top10:()=>tagMix(m))}
 function mixList(title,arr){
   return listScreen(title,arr.map(m=>({label:m.label,sub:'Hitzstar Mix',bg:grad(m),art:()=>mixCover(m),chev:1,onSelect:()=>openMix(m.label,()=>tagMix(m))})),{preview:true,rowH:'two'});
 }
@@ -1275,6 +1278,7 @@ async function artistMix(artist,variant){
   return picked;
 }
 async function tagMix(g){
+  if(g.build) return g.build();
   if(g.years) return yearMix(g.years);
   const q=g.from?'date:['+g.from+' TO '+g.to+']':'tag:"'+g.key+'"';
   const d=await mb('recording/?query='+enc(q)+'&limit=80&fmt=json').catch(()=>({recordings:[]}));
@@ -2091,6 +2095,7 @@ function openStore(){
       {label:'Decades',sub:'80s – 2020s',bg:iconBg('decades','#f2994a','#f2c94c'),onSelect:()=>push(mixList('Decades',DECADES))},
       {label:'Moods',sub:'Chill to party',bg:iconBg('moods','#43cea2','#185a9d'),onSelect:()=>push(mixList('Moods',MOODS))},
       {label:'This Is…',sub:'Artist playlists',bg:iconBg('artist','#ff6ec4','#7873f5'),onSelect:()=>push(artistMixesList())},
+      {label:'Party',sub:'Party playlists',bg:mixBg(PARTY_LISTS[0]),onSelect:()=>push(mixList('Party Playlists',PARTY_LISTS))},
       {label:'My Library',sub:'Your music',bg:iconBg('library','#666','#111'),onSelect:()=>push(musicMenu())}]},
     {key:'new',kind:'shelf',title:'New & Noteworthy',items:[],loading:true},
     {key:'top',kind:'songs',title:'Top Songs',items:[],loading:true,_all:[]},
@@ -2099,6 +2104,8 @@ function openStore(){
       {label:TOP10.label,sub:'Hitzstar Mix',bg:grad(TOP10),onFocus:mixFocus(TOP10),onSelect:()=>openMix(TOP10.label,top10)},
       ...MOODS.map(m=>({label:m.label,sub:'Hitzstar Mix',bg:grad(m),onFocus:mixFocus(m),onSelect:()=>openMix(m.label,()=>tagMix(m))})),
       ...DECADES.slice(0,3).map(m=>({label:m.label,sub:'Hitzstar Mix',bg:grad(m),onFocus:mixFocus(m),onSelect:()=>openMix(m.label,()=>tagMix(m))}))]},
+    {key:'party',kind:'shelf',title:'Party Playlists',items:PARTY_LISTS.map(m=>({label:m.label,sub:'Hitzstar Playlist',bg:grad(m),onFocus:mixFocus(m),onSelect:()=>openMix(m.label,()=>tagMix(m))}))},
+    {key:'nye',kind:'shelf',title:"New Year's Eve by Year",items:NYE_YEAR_LISTS.map(m=>({label:m.label,sub:'Hitzstar Playlist',bg:grad(m),onFocus:mixFocus(m),onSelect:()=>openMix(m.label,()=>tagMix(m))}))},
     {key:'deep',kind:'shelf',title:'Deep Cuts',items:[],loading:true},
     {key:'like',kind:'shelf',title:'You Might Like',round:true,items:[],loading:true},
     {key:'genres',kind:'shelf',title:'Genres',items:GENRES.map(m=>({label:m.label,sub:'Hitzstar Mix',bg:grad(m),onFocus:mixFocus(m),onSelect:()=>openMix(m.label,()=>tagMix(m))}))}
@@ -2436,6 +2443,7 @@ const ICON_MOTIF={
 const MIX_KIND_BY_LABEL={'Pop Weekly':'pop','Hip-Hop Nation':'hiphop','EDM Bangers':'edm','R&B Soul':'rnb','Rock Essentials':'rock','Country Roads':'country','Latin Heat':'latin','K-Pop Rising':'kpop','Indie Waves':'indie','Jazz Lounge':'jazz','80s Throwback':'d80','90s Flashback':'d90','2000s Hits':'d00','2010s Replay':'d10','2020s Now':'d20','Chill Vibes':'chill','Party Starters':'party','Workout Energy':'workout','Late Night Feels':'night','Hitzstar Top 10':'top10'};
 const MIX_WORD={pop:'POP',hiphop:'HIP-HOP',edm:'EDM',rnb:'R&B',rock:'ROCK',country:'COUNTRY',latin:'LATIN',kpop:'K-POP',indie:'INDIE',jazz:'JAZZ',d80:'THE 80s',d90:'THE 90s',d00:'THE 2000s',d10:'THE 2010s',d20:'THE 2020s',chill:'CHILL',party:'PARTY',workout:'WORKOUT',night:'LATE NIGHT',top10:'TOP 10',dice:'SURPRISE'};
 function mixKind(m){
+  if(m.kind) return m.kind;
   if(MIX_KIND_BY_LABEL[m.label]) return MIX_KIND_BY_LABEL[m.label];
   const y=/^(\d{4}) Hits$/.exec(m.label||''); if(y) return {kind:+y[1]>=2020?'d20':(+y[1]<2010?'d00':'d10'),year:y[1]};
   return 'pop';
@@ -2481,6 +2489,7 @@ function mixCover(m){
   const p=(async()=>{
     let tr=[];
     try{tr=m.label===TOP10.label?await top10():(m.years?await yearMix(m.years,5):await tagMix(m))}catch{}
+    if(m.build) await Promise.all(tr.slice(0,10).map(t=>ensureMeta(t).catch(()=>null)));
     const albums=dedupeBy(tr.filter(t=>t.albumId),t=>t.albumId).slice(0,10);
     const urls=(await Promise.all(albums.map(async t=>{const u='https://coverartarchive.org/release-group/'+t.albumId+'/front';return (await imgOk(u))?u:null}))).filter(Boolean).slice(0,4);
     if(urls.length>=4) artSet(ck,urls);
@@ -2601,6 +2610,511 @@ function artistMixesList(){
     return out;
   },{rowH:'two',preview:true,empty:'Play or favorite some music to see artist playlists'});
 }
+
+/* ═════════ Party playlists + New Year's Eve lists (built from your song list) ═════════ */
+const _Q=(cx,cy,r,deg)=>_P(cx,cy,r,deg).replace(',',' ');
+// ── extra cover motifs ──
+MIX_MOTIF.fireworks=()=>{
+  let s='';
+  const burst=(cx,cy,r,col,n)=>{let o='';for(let i=0;i<n;i++){const a=i*360/n;o+='<path d="M'+_Q(cx,cy,r*.32,a)+'L'+_Q(cx,cy,r,a)+'" stroke="'+col+'" stroke-width="3.2" stroke-linecap="round"/><circle cx="'+_P(cx,cy,r*1.12,a).split(',')[0]+'" cy="'+_P(cx,cy,r*1.12,a).split(',')[1]+'" r="2.4" fill="'+col+'"/>'}return o};
+  s+=burst(58,64,34,'#ffe14d',14)+burst(142,50,42,'#ffffff',16)+burst(104,106,30,'#ff7ad9',12);
+  for(let i=0;i<18;i++)s+='<circle cx="'+_f(8+_rnd(i)*184)+'" cy="'+_f(16+_rnd(i+50)*118)+'" r="'+_f(.9+_rnd(i+8)*1.6)+'" fill="#fff" fill-opacity=".85"/>';
+  const bs=[[0,26,38],[26,22,54],[48,28,44],[76,20,60],[96,26,40],[122,24,52],[146,22,36],[168,34,48]];
+  return s+bs.map(b=>'<rect x="'+b[0]+'" y="'+(150-b[2])+'" width="'+b[1]+'" height="'+(b[2]+60)+'" fill="#080818" fill-opacity=".72"/>').join('');
+};
+MIX_MOTIF.festival=()=>{
+  let s='<circle cx="100" cy="150" r="74" fill="#fff" fill-opacity=".13"/>';
+  for(let i=0;i<9;i++){const a=-165+i*18.75;s+='<polygon points="100,150 '+_P(100,150,200,a-1.8)+' '+_P(100,150,200,a+1.8)+'" fill="'+(i%2?'#7cf7ff':'#ff5fd2')+'" fill-opacity=".6"/>'}
+  s+='<rect x="68" y="122" width="64" height="6" rx="2" fill="#fff" fill-opacity=".85"/><rect x="82" y="128" width="3" height="24" fill="#fff" fill-opacity=".6"/><rect x="115" y="128" width="3" height="24" fill="#fff" fill-opacity=".6"/>';
+  [[18,138],[44,144],[72,138],[100,146],[128,138],[156,144],[182,138]].forEach(p=>{s+='<circle cx="'+p[0]+'" cy="'+p[1]+'" r="8" fill="#0b0720"/><path d="M'+(p[0]-6)+' '+(p[1]+4)+'L'+(p[0]-12)+' '+(p[1]-17)+'M'+(p[0]+6)+' '+(p[1]+4)+'L'+(p[0]+12)+' '+(p[1]-17)+'" stroke="#0b0720" stroke-width="4.2" stroke-linecap="round"/>'});
+  return s+'<rect y="150" width="200" height="52" fill="#0b0720"/>';
+};
+MIX_MOTIF.radio=()=>{
+  let s='<circle cx="100" cy="92" r="10" fill="#fff"/>';
+  [26,44,62].forEach((r,i)=>{[-1,1].forEach(sg=>{s+='<path d="M'+_f(100+sg*r*.62)+' '+_f(92-r*.78)+'A'+r+' '+r+' 0 0 '+(sg>0?1:0)+' '+_f(100+sg*r*.62)+' '+_f(92+r*.78)+'" fill="none" stroke="#fff" stroke-width="'+(6-i)+'" stroke-linecap="round" stroke-opacity="'+_f(1-i*.22)+'"/>'})});
+  return s+'<rect x="96" y="102" width="8" height="46" rx="3" fill="#fff"/><path d="M80 148h40" stroke="#fff" stroke-width="7" stroke-linecap="round"/>';
+};
+MIX_MOTIF.club=()=>{
+  let s='';
+  [[-34,'#00e5ff'],[0,'#ff2bd6'],[34,'#ffe14d']].forEach(([o,c])=>{s+='<polygon points="'+(100+o*.4)+',20 '+(100+o*2.6-34)+',150 '+(100+o*2.6+34)+',150" fill="'+c+'" fill-opacity=".34"/>'});
+  [[38,62,10],[162,52,8],[154,122,12],[48,120,7],[100,84,15]].forEach(a=>{s+='<circle cx="'+a[0]+'" cy="'+a[1]+'" r="'+(a[2]*2)+'" fill="#fff" fill-opacity=".14"/><circle cx="'+a[0]+'" cy="'+a[1]+'" r="'+a[2]+'" fill="#fff" fill-opacity=".9"/>'});
+  return s+'<path d="'+_sparkle(100,84,34)+'" fill="#fff" fill-opacity=".55"/><path d="M0 150H200" stroke="#fff" stroke-opacity=".5" stroke-width="2"/>';
+};
+MIX_MOTIF.oclock=()=>{
+  let s='<g transform="translate(0 -12)"><circle cx="100" cy="106" r="46" fill="#fff"/><circle cx="100" cy="106" r="39" fill="none" stroke="#c0407a" stroke-width="3"/>';
+  for(let i=0;i<12;i++)s+='<path d="M'+_Q(100,106,33,i*30)+'L'+_Q(100,106,38,i*30)+'" stroke="#c0407a" stroke-width="3" stroke-linecap="round"/>';
+  s+='<path d="M100 106V76" stroke="#2b1840" stroke-width="5.5" stroke-linecap="round"/><path d="M100 106L114 134" stroke="#ff2e93" stroke-width="2.4" stroke-linecap="round"/><circle cx="100" cy="106" r="4" fill="#2b1840"/>';
+  s+='<path d="M78 66L100 14L122 66Z" fill="#ffe14d" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><path d="M85 52L115 52M81 62L119 62" stroke="#ff2e93" stroke-width="4"/><circle cx="100" cy="12" r="7" fill="#fff"/></g>';
+  const cols=['#ffe14d','#2ee6d6','#fff','#ff5fa2'];
+  for(let i=0;i<22;i++)s+='<rect x="'+_f(8+_rnd(i)*184)+'" y="'+_f(24+_rnd(i+20)*110)+'" width="4.5" height="8" rx="1" fill="'+cols[i%4]+'" transform="rotate('+Math.floor(_rnd(i+9)*180)+' '+_f(8+_rnd(i)*184)+' '+_f(24+_rnd(i+20)*110)+')"/>';
+  return s;
+};
+// two-line titles ("TOP|HITS"), per-playlist art style (m.kind) and printed words (m.word)
+function mixSvg(m,kindOverride){
+  const k=kindOverride||mixKind(m), kind=typeof k==='string'?k:k.kind;
+  const word=m.word||(typeof k==='string'?(MIX_WORD[k]||''):k.year);
+  const [c1,c2]=m.c, lines=String(word||'').split('|'), L=Math.max(0,...lines.map(x=>x.length));
+  const yearBig=typeof k!=='string'&&!m.word, fs=yearBig?42:Math.min(38,Math.floor(166/Math.max(3,L*.8)));
+  const last=yearBig?181:178;
+  const defs='<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="'+c1+'"/><stop offset="1" stop-color="'+c2+'"/></linearGradient><radialGradient id="h" cx=".28" cy=".16" r=".95"><stop offset="0" stop-color="#fff" stop-opacity=".4"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><linearGradient id="v" x1="0" y1="0" x2="0" y2="1"><stop offset=".5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".6"/></linearGradient><linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3b0"/><stop offset="1" stop-color="#f5a623"/></linearGradient></defs>';
+  const text=lines.filter(Boolean).map((ln,i,a)=>'<text x="100" y="'+_f(last-(a.length-1-i)*fs*1.02)+'" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-weight="900" font-size="'+fs+'" letter-spacing="1" fill="#fff" stroke="#000" stroke-opacity=".3" stroke-width="3.4" paint-order="stroke">'+_xml(ln)+'</text>').join('');
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'+defs+'<rect width="200" height="200" fill="url(#g)"/>'+(MIX_MOTIF[kind]||MIX_MOTIF.pop)(c1,c2,m)+'<rect width="200" height="200" fill="url(#h)"/><rect width="200" height="200" fill="url(#v)"/><text x="12" y="22" font-family="Helvetica,Arial,sans-serif" font-size="10" font-weight="800" letter-spacing="2.5" fill="#fff" fill-opacity=".9">HITZSTAR</text>'+text+'</svg>';
+}
+
+// ── your New Year's list: "Artist ft. Guest - Title | Album: Album" ──
+const NYE_RAW={2010:`Alexandra Burke ft. Laza Morgan - Start Without You | Album: Overcome
+B.o.B ft. Bruno Mars - Nothin' on You | Album: B.o.B Presents: The Adventures of Bobby Ray
+B.o.B ft. Hayley Williams - Airplanes | Album: B.o.B Presents: The Adventures of Bobby Ray
+Bruno Mars - Just the Way You Are | Album: Doo-Wops & Hooligans
+Bruno Mars - Grenade | Album: Doo-Wops & Hooligans
+Bruno Mars - Runaway baby | Album: Doo-Wops & Hooligans
+Bruno Mars - The Lazy Song | Album: Doo-Wops & Hooligans
+CeeLo Green - Forget You | Album: The Lady Killer
+Chris Brown ft. Tyga & Kevin McCall - Deuces | Album: F.A.M.E.
+David Guetta ft. Chris Willis, Fergie & LMFAO - Gettin' Over You | Album: One Love
+David Guetta ft. Rihanna - Who's That Chick? | Album: One More Love
+Drake - Over | Album: Thank Me Later
+Drake - Find Your Love | Album: Thank Me Later
+Eminem - Not Afraid | Album: Recovery
+Eminem ft. Rihanna - Love the Way You Lie | Album: Recovery
+Eminem ft. Lil Wayne - No Love | Album: Recovery
+Far East Movement ft. The Cataracs & Dev - Like a G6 | Album: Free Wired
+Far East Movement ft. Ryan Tedder - Rocketeer | Album: Free Wired
+Flo Rida ft. David Guetta - Club Can't Handle Me | Album: Only One Flo (Part 1)
+Iyaz - Replay | Album: Replay
+Jay Sean - 2012 (It Ain't the End) | Album: All or Nothing
+Jason Derulo - In My Head | Album: Jason Derulo
+Katy Perry ft. Snoop Dogg - California Gurls | Album: Teenage Dream
+Katy Perry - Teenage Dream | Album: Teenage Dream
+Katy Perry - Firework | Album: Teenage Dream
+Ke$ha - We R Who We R | Album: Cannibal
+Ke$ha - Blow | Album: Cannibal
+Lady Gaga - Alejandro | Album: The Fame Monster
+Lady Gaga - Telephone | Album: The Fame Monster
+Lady Gaga - Born This Way | Album: Born This Way
+Mike Posner - Cooler Than Me | Album: 31 Minutes to Takeoff
+Ne-Yo - Beautiful Monster | Album: Libra Scale
+OneRepublic - Secrets | Album: Waking Up
+Rihanna - Only Girl (In the World) | Album: Loud
+Rihanna ft. Drake - What's My Name? | Album: Loud
+Taio Cruz - Dynamite | Album: Rokstarr
+The Black Eyed Peas - The Time (Dirty Bit) | Album: The Beginning
+The Black Eyed Peas - Imma Be | Album: The E.N.D.
+The Wanted - All Time Low | Album: The Wanted
+Usher ft. will.i.am - OMG | Album: Raymond v. Raymond
+Usher ft. Pitbull - DJ Got Us Fallin' in Love | Album: Raymond v. Raymond
+Wiz Khalifa - Black and Yellow | Album: Rolling Papers
+Yolanda Be Cool & DCUP - We No Speak Americano | Album: Non-album single`,
+2011:`Adele - Rolling in the Deep | Album: 21
+Adele - Someone Like You | Album: 21
+Avril Lavigne - What the Hell | Album: Goodbye Lullaby
+Avicii - Levels | Album: True
+Britney Spears - Till the World Ends | Album: Femme Fatale
+Bruno Mars - The Lazy Song | Album: Doo-Wops & Hooligans
+Bruno Mars - Marry You | Album: Doo-Wops & Hooligans
+Calvin Harris - Feel So Close | Album: 18 Months
+Chris Brown - Yeah 3x | Album: F.A.M.E.
+Chris Brown ft. Benny Benassi - Beautiful People | Album: F.A.M.E.
+Chris Brown ft. Lil Wayne & Busta Rhymes - Look at Me Now | Album: F.A.M.E.
+David Guetta ft. Flo Rida & Nicki Minaj - Where Them Girls At | Album: Nothing but the Beat
+David Guetta ft. Taio Cruz & Ludacris - Little Bad Girl | Album: Nothing but the Beat
+David Guetta ft. Sia - Titanium | Album: Nothing but the Beat
+David Guetta ft. Usher - Without You | Album: Nothing but the Beat
+David Guetta ft. Nicki Minaj - Turn Me On | Album: Nothing but the Beat
+Drake - Headlines | Album: Take Care
+Drake ft. Rihanna - Take Care | Album: Take Care
+Drake ft. Lil Wayne - The Motto | Album: Take Care
+Drake ft. Lil Wayne - HYFR | Album: Take Care
+Ellie Goulding - Lights | Album: Bright Lights
+Enrique Iglesias ft. Pitbull - I Like It | Album: Euphoria
+Flo Rida - Good Feeling | Album: Wild Ones
+Gym Class Heroes ft. Adam Levine - Stereo Hearts | Album: The Papercut Chronicles II
+Jennifer Lopez ft. Pitbull - On the Floor | Album: Love?
+Jessie J ft. B.o.B - Price Tag | Album: Who You Are
+LMFAO - Party Rock Anthem | Album: Sorry for Party Rocking
+LMFAO - Champagne Showers | Album: Sorry for Party Rocking
+LMFAO - Sexy and I Know It | Album: Sorry for Party Rocking
+Maroon 5 ft. Christina Aguilera - Moves Like Jagger | Album: Hands All Over
+Nicki Minaj - Super Bass | Album: Pink Friday
+One Direction - What Makes You Beautiful | Album: Up All Night
+One Direction - One Thing | Album: Up All Night
+Pitbull ft. Ne-Yo, Afrojack & Nayer - Give Me Everything | Album: Planet Pit
+Pitbull ft. Marc Anthony - Rain Over Me | Album: Planet Pit
+Pitbull ft. Chris Brown - International Love | Album: Planet Pit
+Rihanna - S&M | Album: Loud
+Rihanna ft. Calvin Harris - We Found Love | Album: Talk That Talk
+Snoop Dogg - Sweat | Album: Doggumentary
+Snoop Dogg ft. T-Pain - Boom | Album: Doggumentary
+Snoop Dogg & Wiz Khalifa ft. Bruno Mars - Young, Wild & Free | Album: Mac & Devin Go to High School
+Swedish House Mafia ft. John Martin - Save the World | Album: Until Now
+Taio Cruz - Higher | Album: Rokstarr
+The Black Eyed Peas - Just Can't Get Enough | Album: The Beginning
+The Black Eyed Peas - Don't Stop the Party | Album: The Beginning
+The Black Eyed Peas - xoxoxo | Album: The Beginning
+The Black Eyed Peas - Light Up The Night | Album: The Beginning
+The Wanted - Glad You Came | Album: The Wanted
+Wiz Khalifa - Black and Yellow | Album: Rolling Papers
+Wiz Khalifa - Roll Up | Album: Rolling Papers
+Wiz Khalifa - No Sleep | Album: Rolling Papers`,
+2012:`Adele - Set Fire to the Rain | Album: 21
+Alicia Keys - Girl on Fire | Album: Girl on Fire
+Avicii - Silhouettes | Album: True
+Bruno Mars - Locked Out of Heaven | Album: Unorthodox Jukebox
+Bruno Mars - When I Was Your Man | Album: Unorthodox Jukebox
+Bruno Mars - Treasure | Album: Unorthodox Jukebox
+Calvin Harris ft. Ne-Yo - Let's Go | Album: 18 Months
+Calvin Harris ft. Ellie Goulding - I Need Your Love | Album: 18 Months
+Chris Brown - Turn Up the Music | Album: Fortune
+Chris Brown - Don't Wake Me Up | Album: Fortune
+David Guetta ft. Sia - She Wolf (Falling to Pieces) | Album: Nothing but the Beat
+David Guetta ft. Ne-Yo & Akon - Play Hard | Album: Nothing but the Beat
+David Guetta ft. Chris Brown & Lil Wayne - I Can Only Imagine | Album: Nothing but the Beat
+Drake - Started from the Bottom | Album: Nothing Was the Same
+Drake - Hold On, We're Going Home | Album: Nothing Was the Same
+Ellie Goulding - Anything Could Happen | Album: Halcyon
+Flo Rida ft. Sia - Wild Ones | Album: Wild Ones
+Flo Rida - Whistle | Album: Wild Ones
+Flo Rida - Let It Roll | Album: Wild Ones
+Fun. ft. Janelle Monáe - We Are Young | Album: Some Nights
+Fun. - Some Nights | Album: Some Nights
+Icona Pop - I Love It | Album: This Is... Icona Pop
+Jason Derulo - Don't Wanna Go Home | Album: Future History
+Jay Sean ft. Pitbull - I'm All Yours | Album: Neon
+Jennifer Lopez ft. Pitbull - Dance Again | Album: Dance Again... the Hits
+Kelly Clarkson - Stronger (What Doesn't Kill You) | Album: Stronger
+Kelly Clarkson - Mr. Know It All | Album: Stronger
+Little Mix - Wings | Album: DNA
+Little Mix - DNA | Album: DNA
+Maroon 5 - One More Night | Album: Overexposed
+Maroon 5 ft. Wiz Khalifa - Payphone | Album: Overexposed
+Nicki Minaj - Starships | Album: Pink Friday: Roman Reloaded
+Nicki Minaj - Pound the Alarm | Album: Pink Friday: Roman Reloaded
+One Direction - Live While We're Young | Album: Take Me Home
+One Direction - Kiss You | Album: Take Me Home
+Pitbull ft. Shakira - Get It Started | Album: Global Warming
+Rihanna - Where Have You Been | Album: Talk That Talk
+Rihanna - Diamonds | Album: Unapologetic
+Rihanna ft. Mikky Ekko - Stay | Album: Unapologetic
+Rihanna - Pour It Up | Album: Unapologetic
+Taio Cruz ft. Flo Rida - Hangover | Album: TY.O
+Taylor Swift - We Are Never Ever Getting Back Together | Album: Red
+Usher - Scream | Album: Looking 4 Myself
+Wiz Khalifa ft. The Weeknd - Remember You | Album: O.N.I.F.C.
+Wiz Khalifa - Work Hard, Play Hard | Album: O.N.I.F.C.`,
+2013:`Ariana Grande ft. Iggy Azalea - Problem | Album: My Everything
+Avicii - Wake Me Up | Album: True
+Avicii - Hey Brother | Album: True
+Bruno Mars - Gorilla | Album: Unorthodox Jukebox
+Calvin Harris - Sweet Nothing | Album: 18 Months
+Chris Brown - Fine China | Album: X
+Chris Brown ft. Nicki Minaj - Love More | Album: X
+Daft Punk ft. Pharrell Williams - Get Lucky | Album: Random Access Memories
+David Guetta ft. Ne-Yo & Akon - Play Hard | Album: Nothing but the Beat
+Drake - Started from the Bottom | Album: Nothing Was the Same
+Ellie Goulding - Burn | Album: Halcyon Days
+Enrique Iglesias ft. Sammy Adams - Finally Found You | Album: Sex and Love
+Fall Out Boy - My Songs Know What You Did in the Dark (Light Em Up) | Album: Save Rock and Roll
+Imagine Dragons - Radioactive | Album: Night Visions
+Imagine Dragons - It's Time | Album: Night Visions
+Imagine Dragons - Demons | Album: Night Visions
+Jason Derulo - The Other Side | Album: Tattoos
+Jason Derulo - Talk Dirty | Album: Tattoos
+Justin Timberlake - Mirrors | Album: The 20/20 Experience
+Katy Perry - Roar | Album: Prism
+Katy Perry - Dark Horse | Album: Prism
+Lady Gaga - Applause | Album: ARTPOP
+Macklemore & Ryan Lewis ft. Ray Dalton - Can't Hold Us | Album: The Heist
+Macklemore & Ryan Lewis ft. Wanz - Thrift Shop | Album: The Heist
+Miley Cyrus - We Can't Stop | Album: Bangerz
+Miley Cyrus - Wrecking Ball | Album: Bangerz
+One Direction - Best Song Ever | Album: Midnight Memories
+One Direction - Story of My Life | Album: Midnight Memories
+Pharrell Williams - Happy | Album: G I R L
+Pitbull ft. Christina Aguilera - Feel This Moment | Album: Global Warming
+Rihanna - What Now | Album: Unapologetic
+Robin Thicke ft. T.I. & Pharrell Williams - Blurred Lines | Album: Blurred Lines
+Selena Gomez - Come & Get It | Album: Stars Dance
+Taylor Swift - I Knew You Were Trouble | Album: Red
+will.i.am ft. Britney Spears - Scream & Shout | Album: #willpower
+will.i.am ft. Justin Bieber - #thatPOWER | Album: #willpower
+will.i.am ft. Eva Simons - This Is Love | Album: #willpower
+Zedd ft. Foxes - Clarity | Album: Clarity`,
+2014:`Ariana Grande - Break Free | Album: My Everything
+Ariana Grande - Love Me Harder | Album: My Everything
+Ariana Grande ft. Iggy Azalea - Problem | Album: My Everything
+Avicii - The Days | Album: Stories
+Calvin Harris - Summer | Album: Motion
+Calvin Harris ft. John Newman - Blame | Album: Motion
+Charli XCX - Boom Clap | Album: Sucker
+Chris Brown ft. Lil Wayne & Tyga - Loyal | Album: X
+Chris Brown ft. Usher & Rick Ross - New Flame | Album: X
+David Guetta ft. Sam Martin - Lovers on the Sun | Album: Listen
+David Guetta ft. Sam Martin - Dangerous | Album: Listen
+David Guetta ft. Nicki Minaj & Afrojack - Hey Mama | Album: Listen
+Ellie Goulding - Outside | Album: Motion
+Fifth Harmony - Boss | Album: Reflection
+Fifth Harmony - Sledgehammer | Album: Reflection
+Iggy Azalea ft. Charli XCX - Fancy | Album: The New Classic
+Iggy Azalea ft. Rita Ora - Black Widow | Album: The New Classic
+Jason Derulo ft. Snoop Dogg - Wiggle | Album: Talk Dirty
+Katy Perry - Birthday | Album: Prism
+Katy Perry - This Is How We Do | Album: Prism
+Kiesza - Hideaway | Album: Sound of a Woman
+MAGIC! - Rude | Album: Don't Kill the Magic
+Maroon 5 - Maps | Album: V
+Meghan Trainor - All About That Bass | Album: Title
+Nicki Minaj - Anaconda | Album: The Pinkprint
+One Direction - Steal My Girl | Album: Four
+OneRepublic - Love Runs Out | Album: Native
+Pitbull ft. Kesha - Timber | Album: Global Warming: Meltdown
+Sam Smith - Stay with Me | Album: In the Lonely Hour
+Taylor Swift - Shake It Off | Album: 1989
+Taylor Swift - Blank Space | Album: 1989
+The Chainsmokers - #Selfie | Album: Bouquet
+The Vamps - Somebody to You | Album: Meet the Vamps
+Wiz Khalifa - We Dem Boyz | Album: Blacc Hollywood
+Zedd ft. Hayley Williams - Stay the Night | Album: Clarity`,
+2015:`Adele - Hello | Album: 25
+Ariana Grande - Focus | Album: Non-album single
+Avicii - The Nights | Album: Stories
+Avicii - Waiting for Love | Album: Stories
+Calvin Harris - How Deep Is Your Love | Album: Motion
+Charlie Puth ft. Meghan Trainor - Marvin Gaye | Album: Nine Track Mind
+Chris Brown - Zero | Album: Royalty
+Chris Brown - Five More Hours | Album: Non-album single
+David Guetta ft. Nicki Minaj & Afrojack - Hey Mama | Album: Listen
+David Guetta ft. Sam Martin - Dangerous | Album: Listen
+Demi Lovato - Cool for the Summer | Album: Confident
+Ellie Goulding - Love Me Like You Do | Album: Delirium
+Ellie Goulding - On My Mind | Album: Delirium
+Fetty Wap - Trap Queen | Album: Fetty Wap
+Fifth Harmony - Worth It | Album: Reflection
+Fifth Harmony - I'm in Love with a Monster | Album: Reflection
+Justin Bieber - What Do You Mean? | Album: Purpose
+Justin Bieber - Sorry | Album: Purpose
+Justin Bieber - Love Yourself | Album: Purpose
+Little Mix - Black Magic | Album: Get Weird
+Major Lazer & DJ Snake ft. MØ - Lean On | Album: Peace Is the Mission
+Mark Ronson ft. Bruno Mars - Uptown Funk | Album: Uptown Special
+Meghan Trainor - Lips Are Movin | Album: Title
+Meghan Trainor - Like I'm Gonna Lose You | Album: Title
+One Direction - Drag Me Down | Album: Made in the A.M.
+One Direction - Perfect | Album: Made in the A.M.
+Pharrell Williams - Freedom | Album: Non-album single
+Rihanna - Bitch Better Have My Money | Album: Non-album single
+Selena Gomez - Good for You | Album: Revival
+Shawn Mendes - Stitches | Album: Handwritten
+Taylor Swift - Bad Blood | Album: 1989
+The Weeknd - Can't Feel My Face | Album: Beauty Behind the Madness
+The Weeknd - The Hills | Album: Beauty Behind the Madness
+Wiz Khalifa ft. Charlie Puth - See You Again | Album: Furious 7 soundtrack`,
+2016:`Ariana Grande - Into You | Album: Dangerous Woman
+Beyoncé - Sorry | Album: Lemonade
+Calvin Harris ft. Rihanna - This Is What You Came For | Album: Non-album single
+Chainsmokers ft. Daya - Don't Let Me Down | Album: Collage
+Chris Brown - Grass Ain't Greener | Album: Heartbreak on a Full Moon
+Drake - One Dance | Album: Views
+Drake - Hotline Bling | Album: Views
+Drake - Controlla | Album: Views
+Ellie Goulding - Still Falling for You | Album: Bridget Jones's Baby soundtrack
+Fifth Harmony - Work from Home | Album: 7/27
+Fifth Harmony - All in My Head (Flex) | Album: 7/27
+Fifth Harmony - That's My Girl | Album: 7/27
+Justin Bieber - Company | Album: Purpose
+Justin Bieber - Let Me Love You | Album: Encore
+Little Mix - Shout Out to My Ex | Album: Glory Days
+Major Lazer ft. Justin Bieber & MØ - Cold Water | Album: Music Is the Weapon
+Maroon 5 - Don't Wanna Know | Album: Red Pill Blues
+Mike Posner - I Took a Pill in Ibiza (Seeb Remix) | Album: At Night, Alone.
+Rihanna - Work | Album: ANTI
+Rihanna - Needed Me | Album: ANTI
+Rihanna - Kiss It Better | Album: ANTI
+Rihanna - Love on the Brain | Album: ANTI
+Shawn Mendes - Treat You Better | Album: Illuminate
+Shawn Mendes - Mercy | Album: Illuminate
+Sia ft. Sean Paul - Cheap Thrills | Album: This Is Acting
+The Chainsmokers ft. Halsey - Closer | Album: Collage
+The Weeknd - Starboy | Album: Starboy
+Twenty One Pilots - Heathens | Album: Suicide Squad soundtrack`,
+2017:`Camila Cabello ft. Young Thug - Havana | Album: Camila
+Camila Cabello - Never Be the Same | Album: Camila
+Cardi B - Bodak Yellow | Album: Invasion of Privacy
+Clean Bandit ft. Sean Paul & Anne-Marie - Rockabye | Album: What Is Love?
+DJ Khaled ft. Rihanna & Bryson Tiller - Wild Thoughts | Album: Grateful
+Drake - Passionfruit | Album: More Life
+Ed Sheeran - Shape of You | Album: ÷
+Ed Sheeran - Galway Girl | Album: ÷
+Ed Sheeran - Castle on the Hill | Album: ÷
+Fifth Harmony ft. Gucci Mane - Down | Album: Fifth Harmony
+Imagine Dragons - Believer | Album: Evolve
+Imagine Dragons - Thunder | Album: Evolve
+Justin Bieber & BloodPop - Friends | Album: Non-album single
+Kendrick Lamar - HUMBLE. | Album: DAMN.
+Kesha - Praying | Album: Rainbow
+Kygo & Selena Gomez - It Ain't Me | Album: Kids in Love
+Liam Payne ft. Quavo - Strip That Down | Album: LP1
+Luis Fonsi & Daddy Yankee ft. Justin Bieber - Despacito (Remix) | Album: Vida
+Maroon 5 ft. SZA - What Lovers Do | Album: Red Pill Blues
+Martin Garrix & Dua Lipa - Scared to Be Lonely | Album: Non-album single
+Miley Cyrus - Malibu | Album: Younger Now
+Niall Horan - Slow Hands | Album: Flicker
+OneRepublic - Rich Love | Album: Non-album single
+Pink - What About Us | Album: Beautiful Trauma
+Post Malone ft. 21 Savage - Rockstar | Album: Beerbongs & Bentleys
+Sam Smith - Too Good at Goodbyes | Album: The Thrill of It All
+Selena Gomez - Bad Liar | Album: Rare
+Shawn Mendes - There's Nothing Holdin' Me Back | Album: Illuminate
+Taylor Swift - Look What You Made Me Do | Album: Reputation
+The Chainsmokers & Coldplay - Something Just Like This | Album: Memories...Do Not Open
+The Weeknd - I Feel It Coming | Album: Starboy
+Zedd & Alessia Cara - Stay | Album: Stay`,
+2018:`Ariana Grande - No Tears Left to Cry | Album: Sweetener
+Ariana Grande - God Is a Woman | Album: Sweetener
+Ariana Grande - Thank U, Next | Album: Thank U, Next
+Bazzi - Mine | Album: Cosmic
+Bruno Mars ft. Cardi B - Finesse (Remix) | Album: 24K Magic
+Calvin Harris & Dua Lipa - One Kiss | Album: Non-album single
+Camila Cabello - Never Be the Same | Album: Camila
+Camila Cabello - Consequences | Album: Camila
+Cardi B, Bad Bunny & J Balvin - I Like It | Album: Invasion of Privacy
+Clean Bandit ft. Demi Lovato - Solo | Album: What Is Love?
+Drake - God's Plan | Album: Scorpion
+Drake - Nice for What | Album: Scorpion
+Drake - In My Feelings | Album: Scorpion
+Drake - Nonstop | Album: Scorpion
+Dua Lipa - IDGAF | Album: Dua Lipa
+Dua Lipa - New Rules | Album: Dua Lipa
+Eminem ft. Ed Sheeran - River | Album: Revival
+Imagine Dragons - Natural | Album: Origins
+Jonas Blue ft. Jack & Jack - Rise | Album: Blue
+Maroon 5 ft. Cardi B - Girls Like You | Album: Red Pill Blues
+Marshmello & Bastille - Happier | Album: Joytime III
+Post Malone - Better Now | Album: Beerbongs & Bentleys
+Post Malone ft. Ty Dolla $ign - Psycho | Album: Beerbongs & Bentleys
+Shawn Mendes - In My Blood | Album: Shawn Mendes
+Shawn Mendes - Lost in Japan | Album: Shawn Mendes
+The Chainsmokers ft. Emily Warren - Side Effects | Album: Sick Boy
+The Weeknd - Call Out My Name | Album: My Dear Melancholy,
+Zedd, Maren Morris & Grey - The Middle | Album: Non-album single`,
+2019:`Ariana Grande - 7 Rings | Album: Thank U, Next
+Ariana Grande - Break Up with Your Girlfriend, I'm Bored | Album: Thank U, Next
+Ava Max - Sweet but Psycho | Album: Heaven & Hell
+Beyoncé - Before I Let Go | Album: Homecoming
+Billie Eilish - Bad Guy | Album: When We All Fall Asleep, Where Do We Go?
+Camila Cabello - Liar | Album: Romance
+Camila Cabello - Señorita | Album: Romance
+Camila Cabello - Shameless | Album: Romance
+Chris Brown ft. Drake - No Guidance | Album: Indigo
+Dua Lipa - Don't Start Now | Album: Future Nostalgia
+Ed Sheeran & Justin Bieber - I Don't Care | Album: No.6 Collaborations Project
+Ed Sheeran ft. Khalid - Beautiful People | Album: No.6 Collaborations Project
+Jonas Brothers - Sucker | Album: Happiness Begins
+Jonas Brothers - Cool | Album: Happiness Begins
+Katy Perry - Never Really Over | Album: Smile
+Khalid - Talk | Album: Free Spirit
+Lil Nas X ft. Billy Ray Cyrus - Old Town Road (Remix) | Album: 7
+Lizzo - Truth Hurts | Album: Cuz I Love You
+Marshmello & Bastille - Happier | Album: Joytime III
+Marshmello ft. CHVRCHES - Here with Me | Album: Joytime III
+Miley Cyrus - Mother's Daughter | Album: She Is Coming
+Post Malone - Wow. | Album: Hollywood's Bleeding
+Post Malone & Swae Lee - Sunflower | Album: Spider-Man: Into the Spider-Verse soundtrack
+Sam Smith & Normani - Dancing with a Stranger | Album: Love Goes
+Shawn Mendes - If I Can't Have You | Album: Shawn Mendes
+Shawn Mendes & Camila Cabello - Señorita | Album: Romance
+Taylor Swift - You Need to Calm Down | Album: Lover
+The Chainsmokers ft. 5 Seconds of Summer - Who Do You Love | Album: World War Joy
+The Weeknd - Heartless | Album: After Hours`};
+function parseNye(){
+  const out={};
+  Object.entries(NYE_RAW).forEach(([y,txt])=>{
+    out[y]=txt.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{
+      const m=l.match(/^(.+?)\s+-\s+(.+?)\s*\|\s*Album:\s*(.+?)\s*$/); if(!m) return null;
+      let left=m[1].trim(), feats=[];
+      const ft=left.match(/^(.*?)\s+ft\.\s+(.+)$/i);
+      if(ft){left=ft[1].trim();feats=ft[2].split(/\s*(?:,|&)\s*/).filter(Boolean).map(n=>({name:n,id:null}))}
+      return {title:m[2].trim(),artist:left,features:feats,album:m[3].trim().replace(/,$/,''),albumId:null,artistId:null,albumType:'Album',duration:0,youtubeId:null,_meta:true};
+    }).filter(Boolean);
+  });
+  return out;
+}
+let _nye=null;
+const nye=()=>_nye||(_nye=parseNye());
+const nyeYears=()=>Object.keys(nye()).sort();
+const nyeAll=()=>nyeYears().flatMap(y=>nye()[y]);
+const HH_ARTISTS=['drake','eminem','b.o.b','wiz khalifa','chris brown','usher','ne-yo','nicki minaj','snoop dogg','macklemore','pharrell','robin thicke','fetty wap','cardi b','kendrick lamar','post malone','lil nas x','beyoncé','rihanna','the weeknd','iggy azalea','ceelo','khalid','dj khaled','bazzi'];
+const CLUB_ARTISTS=['david guetta','calvin harris','avicii','zedd','swedish house mafia','martin garrix','major lazer','dj snake','marshmello','kygo','clean bandit','flo rida','pitbull','lmfao','far east movement','taio cruz','jason derulo','chainsmokers','ke$ha','kesha','lady gaga','britney spears','icona pop','daft punk','will.i.am','black eyed peas','jennifer lopez','enrique iglesias','yolanda be cool','iyaz','jonas blue','kiesza','mark ronson','jay sean'];
+const clsOf=t=>{const a=(t.artist||'').toLowerCase();return HH_ARTISTS.some(x=>a.includes(x))?'hh':CLUB_ARTISTS.some(x=>a.includes(x))?'club':'radio'};
+function nyePick(filter,n,keepOrder){
+  const seen=new Set();
+  let a=nyeAll().filter(filter).filter(t=>{const k=vkey(t);if(seen.has(k)||isHiddenTrack(t))return false;seen.add(k);return true});
+  if(!keepOrder) a=shuffleArr(a);
+  return (n?a.slice(0,n):a).map(t=>({...t}));
+}
+const EDC_ARTISTS=['Martin Garrix','Calvin Harris','David Guetta','Swedish House Mafia','Avicii','Tiësto','Zedd','Marshmello','Kygo','Alan Walker','Skrillex','Major Lazer','DJ Snake','Afrojack','Alesso','Hardwell','Armin van Buuren','Steve Aoki','Axwell Λ Ingrosso','Eric Prydz','Deadmau5','Martin Solveig','Robin Schulz','Galantis','Illenium','Kaskade'];
+const SPIN_ARTISTS=['Martin Garrix','Oliver Heldens','Tiësto','Sam Feldt','Don Diablo','KSHMR','Showtek','Lucas & Steve','Mike Williams','Julian Jordan','Merk & Kremont','Blasterjaxx','Sander van Doorn','Quintino','Dastic','Tchami','Mr. Belt & Wezol','Firebeatz','Bougenvilla','Ummet Ozcan'];
+const NCS_ARTISTS=['Tobu','Janji','Cartoon','Elektronomia','Alan Walker','Different Heaven','Disfigure','Jim Yosef','Lensko','Syn Cole','Itro','Rogue','Pegboard Nerds','Tristam','Noisestorm','Au5','Stonebank','Slushii','Rezonate','Muzzy','Vicetone','Rameses B'];
+const HH2020_ARTISTS=['Roddy Ricch','DaBaby','Lil Baby','Megan Thee Stallion','Pop Smoke','Jack Harlow','Future','Metro Boomin','Ice Spice','Doechii','GloRilla','Kendrick Lamar','Travis Scott','Cardi B','Lil Nas X','Polo G','Latto','Gunna'];
+// Each artist's best-known songs (cached after the first lookup), mixed into one list
+async function artistsMix(names,per,want){
+  const out=[], seen=new Set();
+  for(let i=0;i<names.length&&out.length<(want||25);i+=3){
+    const res=await Promise.all(names.slice(i,i+3).map(async n=>{
+      try{const a=await resolveArtist(ARTIST_ALIAS[n]||n);if(!a||isHiddenArtist(a))return[];const info=await storeInfo(a);return ((info&&info.tops)||[]).filter(t=>!isHiddenTrack(t)).slice(0,per||2)}catch{return[]}
+    }));
+    res.flat().forEach(t=>{const k=vkey(t);if(!seen.has(k)){seen.add(k);out.push(t)}});
+    await sleep(150);
+  }
+  return out.sort((x,y)=>(y._pop||0)-(x._pop||0)).slice(0,want||25);
+}
+// Look up the artist/album behind a song we only know by name (so it gets cover art, "Go to Artist", etc.)
+const metaMem=new Map();
+function ensureMeta(t){
+  if(t.albumId&&t.artistId) return Promise.resolve(t);
+  const k=vkey(t);
+  if(metaMem.has(k)) return metaMem.get(k).then(m=>Object.assign(t,m));
+  const p=(async()=>{
+    const ck='ipod_meta:'+k, c=artGet(ck); if(c!==undefined) return c;
+    const main=t.artist.split(/\s+(?:&|and)\s+/)[0].replace(/"/g,'');
+    const d=await mb('recording/?query='+enc('recording:"'+t.title.replace(/"/g,'')+'" AND artist:"'+main+'"')+'&limit=5&fmt=json').catch(()=>null);
+    if(!d) return {};                                   // network trouble: don't cache
+    const tn=norm2(t.title), an=norm2(main), nameOf=r=>{const c0=(r['artist-credit']||[])[0]||{};return (c0.artist&&c0.artist.name)||c0.name||''};
+    const recs=d.recordings||[], rec=recs.find(r=>norm2(r.title)===tn&&norm2(nameOf(r))===an)||recs.find(r=>norm2(r.title)===tn);
+    const out={};
+    if(rec){
+      const c0=(rec['artist-credit']||[])[0]||{}; out.artistId=(c0.artist&&c0.artist.id)||null;
+      const rels=rec.releases||[], rel=rels.find(x=>norm2(x.title)===norm2(t.album||''))||rels[0], rg=rel&&rel['release-group'];
+      if(rg){out.albumId=rg.id;out.albumType=rg['primary-type']||'Album';out.albumArt='https://coverartarchive.org/release-group/'+rg.id+'/front'}
+      if(rec.length) out.duration=rec.length/1000;
+    }
+    artSet(ck,out); return out;
+  })();
+  metaMem.set(k,p); return p.then(m=>Object.assign(t,m));
+}
+
+// ── the 15 party playlists + New Year's Eve by year ──
+const PARTY_LISTS=[
+  {label:'The Ultimate Party Mix',kind:'party',word:'ULTIMATE|PARTY',c:['#ff5fa2','#7a5cff'],build:async()=>nyePick(()=>true,25)},
+  {label:'2010s Greatest Hits',kind:'d10',word:'2010s|GREATEST HITS',c:['#f2994a','#f2c94c'],build:async()=>{
+    const freq=new Map(); nyeAll().forEach(t=>{const k=t.artist.toLowerCase();freq.set(k,(freq.get(k)||0)+1)});
+    const per=new Map(), out=[];
+    nyePick(()=>true,0).sort((a,b)=>(freq.get(b.artist.toLowerCase())||0)-(freq.get(a.artist.toLowerCase())||0)).forEach(t=>{const k=t.artist.toLowerCase(),n=per.get(k)||0;if(n<2&&out.length<25){per.set(k,n+1);out.push(t)}});
+    return out;}},
+  {label:'2020s Pop & Hip-Hop Hits',kind:'d20',word:'2020s|POP + HIP-HOP',c:['#8e2de2','#4a00e0'],build:()=>yearMix([2020,2021,2022,2023,2024,2025,2026])},
+  {label:'2000s Throwback Party',kind:'d00',word:'2000s|THROWBACK',c:['#00c9ff','#0575e6'],build:()=>yearMix([2000,2001,2002,2003,2004,2005,2006,2007,2008,2009])},
+  {label:'EDC & Ultra Festival Anthems',kind:'festival',word:'FESTIVAL|ANTHEMS',c:['#00c2ff','#7a2cff'],build:()=>artistsMix(shuffleArr(EDC_ARTISTS),2,25)},
+  {label:"Spinnin' Records Essentials",kind:'edm',word:"SPINNIN'|ESSENTIALS",c:['#ff3b3b','#1a1a2e'],build:()=>artistsMix(shuffleArr(SPIN_ARTISTS),2,25)},
+  {label:'NCS & Monstercat',kind:'edm',word:'NCS|MONSTERCAT',c:['#00e5a0','#0a1a3a'],build:()=>artistsMix(shuffleArr(NCS_ARTISTS),2,25)},
+  {label:'Hip-Hop & R&B Party',kind:'hiphop',word:'HIP-HOP|& R&B',c:['#8e2de2','#1a1a2e'],build:async()=>nyePick(t=>clsOf(t)==='hh',25)},
+  YEAR_MIXES_20[6],
+  {label:"New Year's Eve Party Mix",kind:'fireworks',word:"NEW YEAR'S|EVE PARTY",c:['#1b1464','#ff2e93'],build:async()=>nyeYears().flatMap(y=>shuffleArr(nye()[y].filter(t=>!isHiddenTrack(t))).slice(0,2)).map(t=>({...t}))},
+  {label:'2010s Club Bangers',kind:'club',word:'CLUB|BANGERS',c:['#7a2cff','#00bcd4'],build:async()=>nyePick(t=>clsOf(t)==='club',25)},
+  {label:'2010s Radio Bangers',kind:'radio',word:'RADIO|BANGERS',c:['#ff6ec4','#7873f5'],build:async()=>nyePick(t=>clsOf(t)==='radio',25)},
+  {label:'Hip Hop 2010s - 2020s',kind:'hiphop',word:'HIP-HOP|2010s–2020s',c:['#f7971e','#232526'],build:async()=>[...nyePick(t=>clsOf(t)==='hh',14),...(await artistsMix(shuffleArr(HH2020_ARTISTS),1,12))]},
+  {label:"It's Party O'Clock",kind:'oclock',word:"PARTY|O'CLOCK",c:['#ff512f','#dd2476'],build:async()=>nyePick(t=>clsOf(t)!=='hh',25)},
+  {label:"2010's New Year's Eve Party Mix",kind:'fireworks',word:"NYE|2010s",c:['#0f2027','#d4a017'],build:async()=>nyePick(()=>true,0,true)}
+];
+const NYE_YEAR_LISTS=Array.from({length:10},(_,i)=>2010+i).map(y=>({label:"New Year's Eve "+y,kind:'fireworks',word:'NYE|'+y,c:['hsl('+yearHue(y)+',65%,24%)','hsl('+(yearHue(y)+50)%360+',80%,52%)'],build:async()=>(nye()[y]||[]).filter(t=>!isHiddenTrack(t)).map(t=>({...t}))}));
 
 /* ═════════ boot ═════════ */
 applyPrefs();
