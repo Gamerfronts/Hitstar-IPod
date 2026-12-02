@@ -337,7 +337,7 @@ const HLN=['Theme','Blue','Green','Orange','Pink','Purple'];
 const FS=[.9,1,1.12], FSN=['Small','Normal','Large'];
 const BL=[0,10,20,60], BLN=['Always On','10 sec','20 sec','1 min'];
 const SENS=[16,11,7], SENSN=['Slow','Normal','Fast'];
-const DEF={body:'silver',screen:'classic',click:true,bright:1,hl:0,fs:1,backlight:0,sens:1,clock:true,startup:true,autoscroll:true,qd:1};
+const DEF={body:'silver',screen:'classic',click:true,bright:1,hl:0,fs:1,backlight:0,sens:1,clock:true,startup:true,autoscroll:true,qd:1,qr:10};
 const prefs=Object.assign({},DEF,jget('ipod_prefs',{}));
 const savePrefs=()=>jset('ipod_prefs',prefs);
 function applyPrefs(){
@@ -449,7 +449,7 @@ function albumArt(rgId,artistId,releaseId=null,multi=false){
 }
 const tArtMem=new Map();
 function trackArt(t){
-  if(t._meta&&!t.albumId&&!t._metaDone){t._metaDone=true;return ensureMeta(t).then(()=>trackArt(t)).catch(()=>trackArt(t))}
+  if(t._meta&&t._mv!==2&&!t._metaDone){t._metaDone=true;return ensureMeta(t).then(()=>trackArt(t)).catch(()=>trackArt(t))}
   const k=t.albumId||('u:'+(t.albumArt||vkey(t)));
   if(!tArtMem.has(k)) tArtMem.set(k,(async()=>{
     let u=null;
@@ -489,7 +489,7 @@ const artistLine=t=>[t.artist,...(t.features||[]).map(f=>f.name)].filter(Boolean
 /* ═════════ library (shared localStorage keys with the main app) ═════════ */
 const vkey=t=>(t.title||'').toLowerCase().trim()+'::'+(t.artist||'').toLowerCase().trim();
 const sameT=(a,b)=>!!a&&!!b&&vkey(a)===vkey(b);
-const slim=t=>{const o={...t};delete o._art;delete o._force;delete o._counted;return o};
+const slim=t=>{const o={...t};delete o._art;delete o._force;delete o._counted;delete o._radio;return o};
 const getFavs=()=>jget('favorites',[]), getRecent=()=>jget('recent',[]), getPls=()=>jget('playlists',{});
 const isFav=t=>!!t&&getFavs().some(x=>sameT(x,t));
 function toggleFav(t){let f=getFavs();if(f.some(x=>sameT(x,t))){f=f.filter(x=>!sameT(x,t));toast('Removed from Favorites')}else{f.unshift(slim(t));toast('Added to Favorites ♥')}jset('favorites',f)}
@@ -546,6 +546,7 @@ const SPEEDS=[.75,1,1.25,1.5,2];
 
 async function playTrack(i){
   const my=++playReq; if(!queue[i]) return;
+  if(radioOn) stopRadio(true);
   if(!quizMode&&!queue[i]._force&&isHiddenTrack(queue[i])){const nx=nextVisible(i);if(nx<0){toast('Nothing left to play');return}return playTrack(nx)}
   qi=i; nowT=queue[i]; playing=false; curTime=0; curDur=nowT.duration||0;
   nowT._counted=false; if(!quizMode) addRecent(nowT); updateSb(); refreshNow();
@@ -587,12 +588,14 @@ const userGesture=()=>{try{if(AC&&AC.state==='suspended')AC.resume()}catch{}try{
 document.addEventListener('pointerdown',userGesture,true);
 
 function togglePlay(){
+  if(radioOn){const ra=document.querySelector('#radio-audio');if(ra){if(ra.paused){const p=ra.play();if(p&&p.catch)p.catch(()=>{})}else ra.pause()}return}
   if(!ytReady||!nowT){
     const lib=libSongs(); if(lib.length){shuffleSongs()} else toast('Pick a song first'); return;
   }
   try{playing?ytPlayer.pauseVideo():ytPlayer.playVideo()}catch{}
 }
 function nextTrack(auto){
+  if(radioOn){if(auto!==true)toast('Live radio — nothing to skip');return}
   if(!queue.length) return;
   if(auto===true&&repeatMode===2){try{ytPlayer.seekTo(0,true);ytPlayer.playVideo()}catch{}return}
   let n;
@@ -601,6 +604,7 @@ function nextTrack(auto){
   playTrack(n);
 }
 function prevTrack(){
+  if(radioOn){toast('Live radio — nothing to rewind');return}
   if(!queue.length) return;
   if(curTime>3){seekBy(-curTime);return}
   const n=qi-1; if(n>=0) playTrack(n); else if(repeatMode===1) playTrack(queue.length-1); else seekBy(-curTime);
@@ -609,8 +613,8 @@ function onEnd(){
   if(sleepEnd){sleepEnd=false;sleepLabel='Off';toast('Sleep timer: stopped');return}
   nextTrack(true);
 }
-function seekBy(sec){try{const d=ytPlayer.getDuration()||curDur||0;const t=clamp((ytPlayer.getCurrentTime()||0)+sec,0,Math.max(0,d-.5));ytPlayer.seekTo(t,true);curTime=t;tickProg(true)}catch{}}
-function applyVol(){try{if(ytPlayer&&ytReady){ytPlayer.setVolume(vol);if(vol>0)ytPlayer.unMute()}}catch{}try{localStorage.setItem('hz_volume',vol)}catch{}}
+function seekBy(sec){if(radioOn)return;try{const d=ytPlayer.getDuration()||curDur||0;const t=clamp((ytPlayer.getCurrentTime()||0)+sec,0,Math.max(0,d-.5));ytPlayer.seekTo(t,true);curTime=t;tickProg(true)}catch{}}
+function applyVol(){try{const ra=document.querySelector('#radio-audio');if(ra)ra.volume=vol/100}catch{}try{if(ytPlayer&&ytReady){ytPlayer.setVolume(vol);if(vol>0)ytPlayer.unMute()}}catch{}try{localStorage.setItem('hz_volume',vol)}catch{}}
 function volBy(d){vol=clamp(vol+d,0,100);applyVol();showOv('Volume',vol/100)}
 function applySpeed(){try{ytPlayer.setPlaybackRate(SPEEDS[speedIdx])}catch{}}
 function queuePlayNext(t){
@@ -622,7 +626,7 @@ function setSleep(opt){
   clearTimeout(sleepT);sleepT=null;sleepEnd=false;
   if(opt===0){sleepLabel='Off';return}
   if(opt==='end'){sleepEnd=true;sleepLabel='End of Track';return}
-  sleepLabel=opt+' min';sleepT=setTimeout(()=>{try{ytPlayer.pauseVideo()}catch{}sleepLabel='Off';toast('Sleep timer: stopped');},opt*60000);
+  sleepLabel=opt+' min';sleepT=setTimeout(()=>{try{ytPlayer.pauseVideo()}catch{}try{const ra=document.querySelector('#radio-audio');if(ra)ra.pause()}catch{}sleepLabel='Off';toast('Sleep timer: stopped');},opt*60000);
 }
 function setMedia(t,art){
   if(!('mediaSession' in navigator)) return;
@@ -636,6 +640,7 @@ try{if('mediaSession' in navigator){
 }}catch{}
 let lastManualScroll=0;
 function tickProg(force){
+  if(radioOn){const s0=scr();if(s0&&s0.type==='now'){const f0=$('#np-fill');if(f0){f0.style.width='100%';const h0=$('#np-head');if(h0)h0.style.left='100%';$('#np-el').textContent='LIVE';$('#np-rm').textContent=playing?'● on air':'paused'}}return}
   if(!ytPlayer||!ytReady||!ytPlayer.getCurrentTime) return;
   try{ curTime=ytPlayer.getCurrentTime()||0; const d=ytPlayer.getDuration()||0; if(d>0) curDur=d }catch{return}
   if(nowT&&!nowT._counted&&playing&&curTime>30&&!quizMode){nowT._counted=true;const p=jget('ipod_plays',{});p[vkey(nowT)]=(p[vkey(nowT)]||0)+1;jset('ipod_plays',p)}
@@ -768,10 +773,10 @@ function fillNow(force){
   const h=hueOf(nowT);
   np.style.setProperty('--acc','hsl('+h+',82%,64%)');
   $('#np-glow').style.background='radial-gradient(circle at 15% 0%,hsla('+h+',90%,55%,.5),transparent 62%)';
-  $('#np-t').textContent=nowT.title; $('#np-a').textContent=artistLine(nowT); $('#np-al').textContent=nowT.album||'';
+  $('#np-t').textContent=nowT.title; $('#np-a').textContent=artistLine(nowT); $('#np-al').textContent=(nowT.album||'')+(nowT._year?(nowT.album?' · ':'')+nowT._year:'');
   $('#np-st').textContent=stars(getRating(nowT))+(npMode==='rating'?'  ◂ turn to rate':'');
-  $('#np-ic').textContent=[(qi+1)+' of '+queue.length,shuffleOn?'🔀':'',['','🔁','🔂'][repeatMode],isFav(nowT)?'♥':'',SPEEDS[speedIdx]!==1?SPEEDS[speedIdx]+'×':''].filter(Boolean).join('  ');
-  const nx=shuffleOn?null:queue[qi+1]; $('#np-next').textContent=nx?'Next: '+nx.title:(shuffleOn?'Shuffle on':'');
+  $('#np-ic').textContent=[radioOn?'📻 LIVE':(qi+1)+' of '+queue.length,shuffleOn?'🔀':'',['','🔁','🔂'][repeatMode],isFav(nowT)?'♥':'',SPEEDS[speedIdx]!==1?SPEEDS[speedIdx]+'×':''].filter(Boolean).join('  ');
+  const nx=shuffleOn?null:queue[qi+1]; $('#np-next').textContent=radioOn?(radioInfo?radioInfo.name:''):(nx?'Next: '+nx.title:(shuffleOn?'Shuffle on':''));
   const key=vkey(nowT);
   if(force||npArtFor!==key){
     npArtFor=key;
@@ -938,6 +943,7 @@ function ctxMenu(){
   if(s&&s.onLong){tick();s.onLong();return}
   const alb=ctxAlbum(); if(alb){albumCtxMenu(alb);return}
   const t=ctxTarget(); if(!t){toast('Nothing to show options for');return}
+  if(t._meta&&t._mv!==2){toast('Matching album…');ensureMeta(t).then(()=>{if(scr()===s)ctxMenu()}).catch(()=>{});return}
   const isNow=sameT(t,nowT);
   const items=[
     {label:'Play Next',onSelect:()=>{queuePlayNext(t);closeCtx()}},
@@ -948,7 +954,8 @@ function ctxMenu(){
     t.albumId&&{label:'Go to Album',chev:1,onSelect:()=>{closeCtx();openAlbum({id:t.artistId,name:t.artist},{id:t.albumId,title:t.album||'Album','primary-type':t.albumType})}},
     t.artistId&&{label:'More by '+t.artist,chev:1,onSelect:()=>{closeCtx();openMix('This Is '+t.artist,()=>artistMix({id:t.artistId,name:t.artist},'top'))}},
     {label:'Lyrics',chev:1,onSelect:()=>{closeCtx();openLyrics(t)}},
-    isNow&&{label:'Video',chev:1,onSelect:()=>{closeCtx();openVideo()}},
+    isNow&&!radioOn&&{label:'Video',chev:1,onSelect:()=>{closeCtx();openVideo()}},
+    isNow&&radioOn&&{label:'Stop Radio',onSelect:()=>{closeCtx();stopRadio();toast('Radio stopped')}},
     isNow&&{label:'Up Next',chev:1,onSelect:()=>{closeCtx();push(queueScreen())}},
     isNow&&{label:'Shuffle',value:()=>shuffleOn?'On':'Off',onSelect:()=>{shuffleOn=!shuffleOn;updateSb();render()}},
     isNow&&{label:'Repeat',value:()=>['Off','All','One'][repeatMode],onSelect:()=>{repeatMode=(repeatMode+1)%3;updateSb();render()}},
@@ -1051,6 +1058,7 @@ function discoverMenu(){
   return listScreen('Discover',[
     {label:'Surprise Me',bg:mixBg({label:'Surprise',c:['#7873f5','#ff6ec4']},'dice'),onSelect:surprise},
     {label:TOP10.label,bg:grad(TOP10),chev:1,onSelect:()=>openMix(TOP10.label,top10)},
+    {label:'Live Radio',sub:'Artist radio stations',chev:1,onSelect:()=>push(radioBrowse())},
     {label:'Artist Playlists',chev:1,onSelect:()=>push(artistMixesList())},
     {label:'Party Playlists',chev:1,onSelect:()=>push(mixList('Party Playlists',PARTY_LISTS))},
     {label:"New Year's Eve by Year",chev:1,onSelect:()=>push(mixList("New Year's Eve by Year",NYE_YEAR_LISTS))},
@@ -1084,7 +1092,7 @@ function tracksScreen(title,tracks,o){
       items.push({label:'Play All',onSelect:()=>{shuffleOn=false;playFrom(vis,0)}});
       items.push({label:'Shuffle',onSelect:()=>{shuffleOn=true;playFrom(vis,Math.floor(Math.random()*vis.length))}});
     }
-    vis.forEach((t,i)=>items.push({label:t.title,sub:artistLine(t)+(t.duration?' · '+fmt(t.duration):''),track:t,
+    vis.forEach((t,i)=>items.push({label:t.title,sub:artistLine(t)+(t.duration?' · '+fmt(t.duration):'')+(t._meta&&t.album?' · '+t.album:''),track:t,
       value:()=>sameT(t,nowT)?'♪':'',art:o.artUrl?null:()=>trackArt(t),artUrl:o.artUrl||null,onSelect:()=>playFrom(vis,i)}));
     return items;
   },{preview:true,rowH:'two',empty:o.empty});
@@ -1315,7 +1323,7 @@ function bump(){
   if(asleep){asleep=false;$('#screen').classList.remove('dim')}
   resetIdle(); return false;
 }
-function powerOff(){if(off)return;try{if(ytPlayer)ytPlayer.pauseVideo()}catch{}off=true;clearTimeout(idleT);$('#screen').classList.add('off')}
+function powerOff(){if(off)return;try{if(ytPlayer)ytPlayer.pauseVideo()}catch{}try{const ra=document.querySelector('#radio-audio');if(ra)ra.pause()}catch{}off=true;clearTimeout(idleT);$('#screen').classList.add('off')}
 function powerOn(){off=false;asleep=false;$('#screen').classList.remove('off','dim');showSplash();chime();resetIdle()}
 function chime(){
   if(!prefs.startup) return;
@@ -1491,22 +1499,29 @@ function gamesMenu(){
   return listScreen('Music Games',()=>{
     const sc=getScores(), b=k=>'Best '+(sc[k]||0);
     return [
+      roundsRow(),
       {label:'Artist Games',sub:'Quizzes about one artist, with a Superfan rank',chev:1,onSelect:()=>push(artistGamePicker())},
       {label:'Guess the Song',sub:'Hear a clip, pick the title · '+b('song'),chev:1,onSelect:()=>push(sourceMenu('Guess the Song',true,'Clip',src=>startGame('Guess the Song',src,p=>makeSongQuiz(p,'title'),4)))},
       {label:'Name the Artist',sub:'Hear a clip, pick who sings it · '+b('artist'),chev:1,onSelect:()=>push(sourceMenu('Name the Artist',true,'Clip',src=>startGame('Name the Artist',src,p=>makeSongQuiz(p,'artist'),4)))},
-      {label:'Cover Blur',sub:'Name the album as it sharpens · '+b('cover'),chev:1,onSelect:()=>push(sourceMenu('Cover Blur',true,'Sharpens in',src=>startGame('Cover Blur',src,makeCoverQuiz,4)))},
+      {label:'Cover Blur',sub:'Name the album as it sharpens · '+b('cover'),chev:1,onSelect:()=>push(sourceMenu('Cover Blur',true,'Sharpens in',src=>startGame('Cover Blur',src,makeCoverQuiz,4,true)))},
       {label:'Which Came First?',sub:'Pick the older album · '+b('first'),chev:1,onSelect:startFirstGame},
       {label:'Song Hangman',sub:'Spell the title with the wheel · '+b('hang'),chev:1,onSelect:()=>push(sourceMenu('Song Hangman',false,'',src=>startGame('Song Hangman',src,makeHangman,3)))},
-      {label:'Cover Match',sub:'Match the album covers · '+b('match'),chev:1,onSelect:()=>push(sourceMenu('Cover Match',false,'',src=>startGame('Cover Match',src,makeMatch,6)))},
+      {label:'Cover Match',sub:'Match the album covers · '+b('match'),chev:1,onSelect:()=>push(sourceMenu('Cover Match',false,'',src=>startGame('Cover Match',src,makeMatch,6,true),false))},
       {label:'Brick',sub:'Breakout, wheel to move · Best '+(parseInt(lsGet('ipod_brick_hi'))||0),chev:1,onSelect:()=>push({type:'brick',title:'Brick'})}
     ];
   },{rowH:'two'});
 }
-function sourceMenu(title,hasDiff,diffWord,start){
+const QR=[5,10,15,20,30];
+const roundsRow=()=>({label:'Rounds',sub:'Questions per game',value:()=>String(prefs.qr||10),onSelect:()=>{const i=QR.indexOf(prefs.qr||10);prefs.qr=QR[(i+1)%QR.length];savePrefs();render()}});
+const nRounds=()=>prefs.qr||10;
+function sourceMenu(title,hasDiff,diffWord,start,hasRounds){
   return listScreen(title,()=>[
+    hasRounds!==false&&roundsRow(),
     hasDiff&&{label:'Difficulty',sub:diffWord?diffWord+' '+(title==='Cover Blur'?BLURS[prefs.qd]:CLIPS[prefs.qd])+' sec':'',value:()=>DIFFN[prefs.qd],onSelect:()=>{prefs.qd=(prefs.qd+1)%3;savePrefs();render()}},
     {label:'My Library',sub:libSongs().length+' songs',chev:1,onSelect:()=>start({kind:'lib'})},
     {label:TOP10.label,sub:'Mix',chev:1,onSelect:()=>start({kind:'top'})},
+    ...PARTY_LISTS.map(g=>({label:g.label,sub:'Party playlist',bg:grad(g),chev:1,onSelect:()=>start({kind:'tag',g})})),
+    ...NYE_YEAR_LISTS.map(g=>({label:g.label,sub:'New Year\u2019s Eve playlist',bg:grad(g),chev:1,onSelect:()=>start({kind:'tag',g})})),
     ...GENRES.map(g=>({label:g.label,sub:'Genre',bg:grad(g),chev:1,onSelect:()=>start({kind:'tag',g})})),
     ...DECADES.map(g=>({label:g.label,sub:'Decade',bg:grad(g),chev:1,onSelect:()=>start({kind:'tag',g})}))
   ],{rowH:'two',preview:true});
@@ -1516,10 +1531,11 @@ async function gamePool(src){
   if(src.kind==='top') return top10();
   return tagMix(src.g);
 }
-async function startGame(title,src,run,minTracks){
+async function startGame(title,src,run,minTracks,needMeta){
   const ph={type:'loading',title,msg:'Getting songs…'}; push(ph);
   let pool=[]; try{pool=await gamePool(src)}catch(e){console.warn(e)}
   pool=dedupeBy(pool.filter(t=>t&&t.title&&t.artist&&!isHiddenTrack(t)),t=>vkey(t));
+  if(needMeta&&pool.some(t=>t._meta)){const sc=stack.indexOf(ph);if(sc>=0&&scr()===ph){ph.msg='Matching albums…';render()}try{await prefetchMeta(pool,10)}catch{}}
   if(stack.indexOf(ph)<0) return;
   let g;
   if(pool.length<minTracks) g=textScreen(title,'Not enough songs for this game ('+pool.length+' found).\n\nTry a genre or decade, or play more music to grow your library.');
@@ -1604,7 +1620,7 @@ function revealHtml(t,ok,pts,cover){
 function makeSongQuiz(pool,mode,extra){
   const field=mode==='artist'?'artist':'title', name=mode==='artist'?'Name the Artist':'Guess the Song';
   if(new Set(pool.map(t=>norm(t[field]))).size<4) return textScreen(name,'Not enough different '+(mode==='artist'?'artists':'songs')+' in this source.\n\nTry a genre or decade.');
-  return makeQuizScreen(Object.assign({key:mode==='artist'?'artist':'song',title:name,rounds:Math.min(10,pool.length),pool,gen:songRound,mode,
+  return makeQuizScreen(Object.assign({key:mode==='artist'?'artist':'song',title:name,rounds:Math.min(nRounds(),pool.length),pool,gen:songRound,mode,
     points:(s,el)=>Math.max(20,100-Math.floor(el)*4-s.replays*15)},extra||{}));
 }
 function quizPlay(q,t,st,L){
@@ -1654,7 +1670,7 @@ async function songRound(s,qq,cfg){
 function makeCoverQuiz(pool,extra){
   const p=dedupeBy(pool.filter(t=>t.albumId&&t.album),t=>t.albumId);
   if(new Set(p.map(t=>norm(t.album))).size<4) return textScreen('Cover Blur','Not enough different albums in this source.\n\nTry a genre or decade.');
-  return makeQuizScreen(Object.assign({key:'cover',title:'Cover Blur',rounds:Math.min(10,p.length),pool:p,gen:coverRound,
+  return makeQuizScreen(Object.assign({key:'cover',title:'Cover Blur',rounds:Math.min(nRounds(),p.length),pool:p,gen:coverRound,
     points:s=>Math.max(20,Math.round(100-quizElapsed(s)*90/s.limit))},extra||{}));
 }
 async function coverRound(s,qq,cfg){
@@ -1697,7 +1713,7 @@ async function startFirstGame(){
 }
 function makeFirstQuiz(data,extra){
   const pairs=data.reduce((n,g)=>{const al=g.albums;let c=0;for(let i=0;i<al.length;i++)for(let j=i+1;j<al.length;j++)if(al[i].year!==al[j].year)c++;return n+c},0);
-  return makeQuizScreen(Object.assign({key:'first',title:'Which Came First?',rounds:Math.min(10,pairs),pool:[],data,gen:firstRound,points:(s,el)=>Math.max(20,100-Math.floor(el)*6)},extra||{}));
+  return makeQuizScreen(Object.assign({key:'first',title:'Which Came First?',rounds:Math.min(nRounds(),pairs),pool:[],data,gen:firstRound,points:(s,el)=>Math.max(20,100-Math.floor(el)*6)},extra||{}));
 }
 async function firstRound(s,data){
   const groups=data||s.cfg.data; s._used=s._used||new Set();
@@ -1729,7 +1745,7 @@ function hangWord(title){
 function makeHangman(pool,extra){
   const words=dedupeBy(pool.map(t=>({t,w:hangWord(t.title)})).filter(x=>x.w),x=>x.w);
   if(words.length<2) return textScreen('Song Hangman','Not enough usable song titles in this source.\n\nTry a genre or decade.');
-  const s={type:'hang',title:'Song Hangman',key:(extra&&extra.key)||'hang',words:shuffleArr(words).slice(0,5),i:0,score:0,hits:0,noCtx:true};
+  const s={type:'hang',title:'Song Hangman',key:(extra&&extra.key)||'hang',words:shuffleArr(words).slice(0,Math.max(3,Math.round(nRounds()/2))),i:0,score:0,hits:0,noCtx:true};
   s.onLeave=()=>clearTimeout(s._nt);
   hangInit(s); return s;
 }
@@ -1851,7 +1867,8 @@ function artistGamesMenu(a){
   return listScreen(a.name,()=>{
     const sc=getScores(), b=k=>'Best '+(sc[k+':'+a.id]||0), row=(kind,sub,k)=>({label:AG_TITLES[kind],sub:sub+' · '+b(k||kind),art,chev:1,onSelect:()=>startArtistGame(a,kind)});
     return [
-      row('fan','10 mixed questions — earn a fan rank'),
+      roundsRow(),
+      row('fan','Mixed questions — earn a fan rank'),
       row('song','Clips from '+a.name,'song'),
       row('album','Which album is this song on?'),
       row('cover','Name the album as it sharpens'),
@@ -1904,7 +1921,7 @@ async function buildArtistGame(a,kind,title){
   if(kind==='album'){
     if(albumPool.length<4) return few('albums',albumPool.length);
     const qs=await albumQuestions(a,albums);
-    return qs.length<4?few('album tracklists',qs.length):makeQuizScreen({key:'album:'+a.id,title,rounds:Math.min(10,qs.length),pool:qs,data:{albums:albums.map(g=>g.title)},gen:albumRound});
+    return qs.length<4?few('album tracklists',qs.length):makeQuizScreen({key:'album:'+a.id,title,rounds:Math.min(nRounds(),qs.length),pool:qs,data:{albums:albums.map(g=>g.title)},gen:albumRound});
   }
   return makeSuperfan(a,songs,albumPool,firstData,albums);
 }
@@ -1926,7 +1943,8 @@ async function makeSuperfan(a,songs,albumPool,firstData,albums){
   const can={song:new Set(songs.map(t=>norm(t.title))).size>=4,cover:albumPool.length>=4,first:!!firstData,album:false};
   let qs=[];
   if(albumPool.length>=4){try{qs=await albumQuestions(a,albums)}catch{} can.album=qs.length>=4}
-  const plan=['song','album','first','cover','song','album','first','cover','song','album'].filter(t=>can[t]).slice(0,10);
+  const base10=['song','album','first','cover','song','album','first','cover','song','album'].filter(t=>can[t]);
+  const plan=base10.length<4?[]:Array.from({length:nRounds()},(_,i)=>base10[i%base10.length]);
   if(plan.length<4) return textScreen('Superfan Challenge','Not enough catalog data for '+a.name+' to build a challenge.\n\nTry another artist.');
   const s=makeQuizScreen({key:'fan:'+a.id,title:'Superfan Challenge',rounds:plan.length,pool:[],plan,gen:superRound,
     rank:(score,total)=>{const f=score/(total*100);return f>=.85?'🌟 Rank: Superfan':f>=.6?'🔥 Rank: Big Fan':f>=.35?'👍 Rank: Fan':'🎧 Rank: Casual Listener'}});
@@ -2161,6 +2179,7 @@ function openArtist(a){
     {key:'songs',kind:'songs',title:'Top Songs',items:[],loading:true},
     {key:'apl',kind:'shelf',title:'Artist Playlists',items:[artistPlTile(a,'this'),artistPlTile(a,'deep')]},
     {key:'more',kind:'rows',title:'More',items:[
+      {label:'Live Radio',sub:'Stations for '+a.name,chev:1,onSelect:()=>push(artistRadioMenu(a))},
       {label:'Fan Games',sub:'Quizzes about '+a.name+' · Superfan rank',chev:1,onSelect:()=>push(artistGamesMenu(a))},
       {label:isHiddenArtist(a)?'Unhide Artist':'Hide Artist',sub:isHiddenArtist(a)?'Show '+a.name+' again':'Stop showing '+a.name+' anywhere',hideRow:true,onSelect:()=>{
         const st=scr(); if(isHiddenArtist(a)) unhideArtist(a); else {hideArtist(a);afterHide()}
@@ -2170,6 +2189,7 @@ function openArtist(a){
   ]};
   push(s);
   const alive=()=>stack.includes(s), upd=()=>{if(alive())refreshStore(s)}, blk=k=>s.blocks.find(b=>b.key===k);
+  radioShelf(s,a);
   storeBrand(a).then(b=>{const h=blk('hero');h.img=b.banner;h.logo=b.logo;upd()});
   topSongsC(a).then(tr0=>{
     const tr=visibleTracks(tr0); const sb=blk('songs'); sb.loading=false;
@@ -2542,7 +2562,7 @@ let _acUid=0;
 // Pure function: returns the SVG markup for a cover. `spec.photo` may be null (then a monogram is shown until the photo loads).
 function artistCoverSvg(spec,uid){
   uid=uid||('c'+(++_acUid));
-  const name=String(spec.name||''), deep=spec.variant==='deep', h=artistHue(name);
+  const name=String(spec.name||''), deep=spec.variant==='deep', radio=spec.variant==='radio'||spec.variant==='hits', h=(artistHue(name)+(spec.variant==='hits'?60:0))%360;
   const dark=deep?hslRgb(h,35,5):hslRgb(h,72,11), light=deep?hslRgb(h,40,50):hslRgb(h+18,92,67), mid=hslRgb(h+10,70,32);
   const tv=i=>(dark[i]/255).toFixed(3)+' '+(light[i]/255).toFixed(3);
   const up=name.toUpperCase(), words=up.split(/\s+/);
@@ -2554,7 +2574,8 @@ function artistCoverSvg(spec,uid){
   const L=Math.max(...lines.map(x=>x.length)), fs=Math.max(15,Math.min(42,Math.floor(168/(L*.76))));
   const base=190-(lines.length-1)*(fs*.98);
   const nameSvg=lines.map((t,i)=>'<text x="12" y="'+_f(base+i*fs*.98)+'" font-family="Helvetica,Arial,sans-serif" font-weight="900" font-size="'+fs+'" fill="#fff" letter-spacing="-.5">'+_ax(t)+'</text>').join('');
-  const tag=deep?'DEEP CUTS':'THIS IS';
+  const tag=deep?'DEEP CUTS':spec.variant==='radio'?'LIVE RADIO':spec.variant==='hits'?'HITS RADIO':'THIS IS';
+  const waves=radio?'<g stroke="#fff" stroke-opacity=".6" fill="none" stroke-width="3.2" stroke-linecap="round">'+[14,26,38].map(r=>'<path d="M'+(170-r)+' 74A'+r+' '+r+' 0 0 1 170 '+(74-r)+'"/>').join('')+'</g><circle cx="170" cy="74" r="5" fill="#fff"/>':'';
   const photo=spec.photo
     ?'<image href="'+_ax(spec.photo)+'" x="0" y="0" width="200" height="200" preserveAspectRatio="xMidYMid slice" filter="url(#'+uid+'f)"/>'
     :'<text x="100" y="128" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-weight="900" font-size="120" fill="#fff" fill-opacity=".16">'+_ax(up.charAt(0))+'</text>';
@@ -2566,7 +2587,7 @@ function artistCoverSvg(spec,uid){
     '<feComponentTransfer><feFuncR type="table" tableValues="'+tv(0)+'"/><feFuncG type="table" tableValues="'+tv(1)+'"/><feFuncB type="table" tableValues="'+tv(2)+'"/></feComponentTransfer></filter>'+
     '<linearGradient id="'+uid+'s" x1="0" y1="0" x2="0" y2="1"><stop offset=".38" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".72"/></linearGradient>'+
     '<linearGradient id="'+uid+'w" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>'+
-    '<rect width="200" height="200" fill="url(#'+uid+'g)"/>'+photo+rings+
+    '<rect width="200" height="200" fill="url(#'+uid+'g)"/>'+photo+rings+waves+
     '<rect width="200" height="200" fill="url(#'+uid+'s)"/><rect width="200" height="200" fill="url(#'+uid+'w)"/>'+
     '<text x="12" y="27" font-family="Helvetica,Arial,sans-serif" font-weight="900" font-size="14" letter-spacing="3.4" fill="#fff">'+tag+'</text>'+
     '<rect x="12" y="33" width="'+(deep?34:26)+'" height="3.2" rx="1.6" fill="rgb('+light+')"/>'+
@@ -2768,7 +2789,7 @@ Calvin Harris ft. Ellie Goulding - I Need Your Love | Album: 18 Months
 Chris Brown - Turn Up the Music | Album: Fortune
 Chris Brown - Don't Wake Me Up | Album: Fortune
 David Guetta ft. Sia - She Wolf (Falling to Pieces) | Album: Nothing but the Beat
-David Guetta ft. Ne-Yo & Akon - Play Hard | Album: Nothing but the Beat
+David Guetta ft. Ne-Yo & Akon - Play Hard (New Edit) | Album: Nothing but the Beat
 David Guetta ft. Chris Brown & Lil Wayne - I Can Only Imagine | Album: Nothing but the Beat
 Drake - Started from the Bottom | Album: Nothing Was the Same
 Drake - Hold On, We're Going Home | Album: Nothing Was the Same
@@ -3053,7 +3074,7 @@ const nyeYears=()=>Object.keys(nye()).sort();
 const nyeAll=()=>nyeYears().flatMap(y=>nye()[y]);
 const HH_ARTISTS=['drake','eminem','b.o.b','wiz khalifa','chris brown','usher','ne-yo','nicki minaj','snoop dogg','macklemore','pharrell','robin thicke','fetty wap','cardi b','kendrick lamar','post malone','lil nas x','beyoncé','rihanna','the weeknd','iggy azalea','ceelo','khalid','dj khaled','bazzi'];
 const CLUB_ARTISTS=['david guetta','calvin harris','avicii','zedd','swedish house mafia','martin garrix','major lazer','dj snake','marshmello','kygo','clean bandit','flo rida','pitbull','lmfao','far east movement','taio cruz','jason derulo','chainsmokers','ke$ha','kesha','lady gaga','britney spears','icona pop','daft punk','will.i.am','black eyed peas','jennifer lopez','enrique iglesias','yolanda be cool','iyaz','jonas blue','kiesza','mark ronson','jay sean'];
-const clsOf=t=>{const a=(t.artist||'').toLowerCase();return HH_ARTISTS.some(x=>a.includes(x))?'hh':CLUB_ARTISTS.some(x=>a.includes(x))?'club':'radio'};
+const clsOf=t=>{const a=(t.artist||'').split(/\s*(?:,|&)\s*/)[0].toLowerCase();return HH_ARTISTS.some(x=>a.includes(x))?'hh':CLUB_ARTISTS.some(x=>a.includes(x))?'club':'radio'};
 function nyePick(filter,n,keepOrder){
   const seen=new Set();
   let a=nyeAll().filter(filter).filter(t=>{const k=vkey(t);if(seen.has(k)||isHiddenTrack(t))return false;seen.add(k);return true});
@@ -3077,28 +3098,88 @@ async function artistsMix(names,per,want){
   return out.sort((x,y)=>(y._pop||0)-(x._pop||0)).slice(0,want||25);
 }
 // Look up the artist/album behind a song we only know by name (so it gets cover art, "Go to Artist", etc.)
+// Album linking: search for the album *you named* (not "whatever release the song happens to be on first")
+const albKey=s=>norm(String(s||'').replace(/\s*[\(\[][^\)\]]*[\)\]]/g,' ').replace(/\b(deluxe|expanded|special|edition|remaster(?:ed)?|version|original|motion|picture|soundtrack|ost|the album)\b/gi,' ')).replace(/[^a-z0-9]+/g,' ').trim();
+function albSim(a,b){
+  const x=albKey(a), y=albKey(b); if(!x||!y) return 0;
+  if(x===y) return 1;
+  if(x.includes(y)||y.includes(x)) return .88;
+  const tx=new Set(x.split(' ')), ty=new Set(y.split(' ')); let n=0; tx.forEach(w=>{if(ty.has(w))n++});
+  return n/Math.max(tx.size,ty.size);
+}
+let _mq=Promise.resolve();
+const mbQ=path=>{const r=_mq.then(()=>sleep(170)).then(()=>mb(path));_mq=r.catch(()=>{});return r};   // one MusicBrainz lookup at a time
+const GENERIC_ALBUM=/^(non[- ]?album( single)?|single|n\/?a|)$/i;
+function artistCandidates(t){
+  const full=String(t.artist||'').trim(), parts=full.split(/\s*(?:,|&|\band\b)\s*/).map(x=>x.trim()).filter(Boolean);
+  return dedupeBy([full,...parts,...(t.features||[]).map(f=>f.name)].filter(Boolean),x=>norm(x)).slice(0,4);
+}
+function pickAlbumRG(list,album,mains){
+  const mn=mains.map(norm2).filter(Boolean); let best=null,bs=-1;
+  (list||[]).forEach(g=>{
+    const sim=albSim(g.title,album); if(sim<.6) return;
+    const creds=(g['artist-credit']||[]).map(c=>norm2((c.artist&&c.artist.name)||c.name||''));
+    const artistOk=creds.some(n=>n&&mn.some(m=>n===m||n.includes(m)||m.includes(n)));
+    const sec=(g['secondary-types']||[]).join(' ').toLowerCase(), pt=g['primary-type']||'';
+    const va=creds.some(n=>/various|soundtrack/.test(n))||/soundtrack|compilation/.test(sec);
+    if(!artistOk&&!(va&&sim>=.85)) return;              // another artist's album only counts for soundtracks / compilations
+    let sc=sim*2+(artistOk?1:0)+(g.score||0)/200;
+    if(pt==='Single'||pt==='EP') sc-=.35;
+    if(/compilation|live|remix|dj-mix|demo|interview/.test(sec)) sc-=.45;
+    if(sc>bs){bs=sc;best=g}
+  });
+  return best;
+}
 const metaMem=new Map();
 function ensureMeta(t){
-  if(t.albumId&&t.artistId) return Promise.resolve(t);
+  if(!t._meta||t._mv===2) return Promise.resolve(t);
   const k=vkey(t);
   if(metaMem.has(k)) return metaMem.get(k).then(m=>Object.assign(t,m));
   const p=(async()=>{
-    const ck='ipod_meta:'+k, c=artGet(ck); if(c!==undefined) return c;
-    const main=t.artist.split(/\s+(?:&|and)\s+/)[0].replace(/"/g,'');
-    const d=await mb('recording/?query='+enc('recording:"'+t.title.replace(/"/g,'')+'" AND artist:"'+main+'"')+'&limit=5&fmt=json').catch(()=>null);
-    if(!d) return {};                                   // network trouble: don't cache
-    const tn=norm2(t.title), an=norm2(main), nameOf=r=>{const c0=(r['artist-credit']||[])[0]||{};return (c0.artist&&c0.artist.name)||c0.name||''};
-    const recs=d.recordings||[], rec=recs.find(r=>norm2(r.title)===tn&&norm2(nameOf(r))===an)||recs.find(r=>norm2(r.title)===tn);
-    const out={};
-    if(rec){
-      const c0=(rec['artist-credit']||[])[0]||{}; out.artistId=(c0.artist&&c0.artist.id)||null;
-      const rels=rec.releases||[], rel=rels.find(x=>norm2(x.title)===norm2(t.album||''))||rels[0], rg=rel&&rel['release-group'];
-      if(rg){out.albumId=rg.id;out.albumType=rg['primary-type']||'Album';out.albumArt='https://coverartarchive.org/release-group/'+rg.id+'/front'}
-      if(rec.length) out.duration=rec.length/1000;
+    const ck='ipod_meta2:'+k, c=artGet(ck); if(c!==undefined) return c;
+    const out={_mv:2}; let net=true;
+    const cands=artistCandidates(t);
+    for(const n of cands.slice(0,2)){try{const a=await resolveArtist(ARTIST_ALIAS[n]||n);if(a){out.artistId=a.id;break}}catch{}}
+    const alb=String(t.album||'').trim();
+    if(!GENERIC_ALBUM.test(alb)){
+      const akey='ipod_alb2:'+albKey(alb)+'::'+norm2(cands[0]||'');
+      let rg=artGet(akey);
+      if(rg===undefined){
+        rg=null; const q=alb.replace(/"/g,'');
+        const tries=[...cands.slice(0,3).map(n=>'releasegroup:"'+q+'" AND artist:"'+n.replace(/"/g,'')+'"'),'releasegroup:"'+q+'"'];
+        for(const qq of tries){
+          const d=await mbQ('release-group/?query='+enc(qq)+'&limit=8&fmt=json').catch(()=>null);
+          if(!d){net=false;break}
+          const g=pickAlbumRG(d['release-groups'],alb,cands.slice(0,3));
+          if(g){rg={id:g.id,type:g['primary-type']||'Album',title:g.title};break}
+        }
+        if(net) artSet(akey,rg||0);
+      }
+      if(rg&&rg.id){out.albumId=rg.id;out.albumType=rg.type;out.albumArt='https://coverartarchive.org/release-group/'+rg.id+'/front'}
     }
-    artSet(ck,out); return out;
+    if(!out.albumId&&net){                              // a single, "Non-album single", or the album wasn't found: use the song's own release
+      const d=await mbQ('recording/?query='+enc('recording:"'+String(t.title).replace(/"/g,'')+'" AND artist:"'+(cands[1]||cands[0]||'').replace(/"/g,'')+'"')+'&limit=5&fmt=json').catch(()=>null);
+      if(d){
+        const tn=norm2(t.title), rec=(d.recordings||[]).find(r=>norm2(r.title)===tn)||(d.recordings||[]).find(r=>albSim(r.title,t.title)>=.8);
+        if(rec){
+          if(!out.artistId){const c0=(rec['artist-credit']||[])[0]||{};out.artistId=(c0.artist&&c0.artist.id)||null}
+          const rgs=(rec.releases||[]).map(r=>r['release-group']).filter(Boolean);
+          const pick=rgs.find(g=>g['primary-type']==='Single'&&albSim(g.title,t.title)>=.7)||rgs.find(g=>albSim(g.title,t.title)>=.7)||rgs.find(g=>g['primary-type']==='Album'&&!(g['secondary-types']||[]).length)||rgs[0];
+          if(pick){out.albumId=pick.id;out.albumType=pick['primary-type']||'Single';out.albumArt='https://coverartarchive.org/release-group/'+pick.id+'/front'}
+          if(rec.length) out.duration=rec.length/1000;
+        }
+      }
+    }
+    if(net) artSet(ck,out);
+    return out;
   })();
   metaMem.set(k,p); return p.then(m=>Object.assign(t,m));
+}
+// Matches the albums for a batch of songs up front (the cover games need real album links)
+async function prefetchMeta(tracks,n){
+  const seen=new Set(), pick=[];
+  tracks.forEach(t=>{if(!t._meta||t._mv===2)return;const k=albKey(t.album||'')+'|'+norm2(t.artist);if(!seen.has(k)&&pick.length<n){seen.add(k);pick.push(t)}});
+  await Promise.all(pick.map(t=>ensureMeta(t).catch(()=>null)));
 }
 
 // ── the 15 party playlists + New Year's Eve by year ──
@@ -3124,6 +3205,202 @@ const PARTY_LISTS=[
   {label:"2010's New Year's Eve Party Mix",kind:'fireworks',word:"NYE|2010s",c:['#0f2027','#d4a017'],build:async()=>nyePick(()=>true,0,true)}
 ];
 const NYE_YEAR_LISTS=Array.from({length:10},(_,i)=>2010+i).map(y=>({label:"New Year's Eve "+y,kind:'fireworks',word:'NYE|'+y,c:['hsl('+yearHue(y)+',65%,24%)','hsl('+(yearHue(y)+50)%360+',80%,52%)'],build:async()=>(nye()[y]||[]).filter(t=>!isHiddenTrack(t)).map(t=>({...t}))}));
+
+/* ═════════ Live Radio (HLS streams with now-playing metadata) ═════════
+   Station URLs follow  https://live.mystreaming.net/er/<artist>/playlist.m3u8  and  …/<artist>hits/playlist.m3u8
+   (artist name with no spaces). Not every artist has one, so each station is probed before it's offered. */
+let radioOn=false, radioInfo=null, radioHls=null, radioKey='', _hlsP=null;
+const radioDone=new Map(), radioMem=new Map();
+function radioAudioEl(){
+  let a=document.querySelector('#radio-audio');
+  if(!a){
+    a=document.createElement('audio'); a.id='radio-audio'; a.style.display='none'; a.preload='none'; document.body.appendChild(a);
+    a.addEventListener('playing',()=>{if(radioOn){playing=true;updateSb();refreshNow()}});
+    a.addEventListener('pause',()=>{if(radioOn){playing=false;updateSb();refreshNow()}});
+    a.addEventListener('error',()=>{if(radioOn)toast('Radio stream error')});
+  }
+  return a;
+}
+function loadHls(){
+  if(window.Hls) return Promise.resolve(window.Hls);
+  if(_hlsP) return _hlsP;
+  _hlsP=new Promise((res,rej)=>{
+    const s=document.createElement('script'); s.src='https://cdn.jsdelivr.net/npm/hls.js@1';
+    s.onload=()=>window.Hls?res(window.Hls):rej(new Error('hls.js missing'));
+    s.onerror=()=>rej(new Error('hls.js failed to load')); document.head.appendChild(s);
+    setTimeout(()=>rej(new Error('hls.js timed out')),10000);
+  });
+  _hlsP.catch(()=>{_hlsP=null});
+  return _hlsP;
+}
+// ── ID3 reader: the stations send "now playing" as timed ID3 text frames inside the stream ──
+function parseID3(input){
+  const bytes=input instanceof Uint8Array?input:new Uint8Array(input), out=[];
+  if(bytes.length<10||String.fromCharCode(bytes[0],bytes[1],bytes[2])!=='ID3') return out;
+  const ver=bytes[3]; let off=10;
+  const fsz=p=>ver>=4?((bytes[p]<<21)|(bytes[p+1]<<14)|(bytes[p+2]<<7)|bytes[p+3]):((bytes[p]<<24)|(bytes[p+1]<<16)|(bytes[p+2]<<8)|bytes[p+3]);
+  const dec=(data,keepNul)=>{
+    if(!data.length) return '';
+    const e=data[0], body=data.slice(1); let s='';
+    try{const TD=window.TextDecoder||TextDecoder;s=new TD(e===1?'utf-16':e===2?'utf-16be':e===3?'utf-8':'iso-8859-1').decode(body)}catch{return ''}
+    return keepNul?s:s.replace(/\0/g,'').trim();
+  };
+  while(off+10<=bytes.length){
+    const id=String.fromCharCode(bytes[off],bytes[off+1],bytes[off+2],bytes[off+3]);
+    if(!/^[A-Z0-9]{4}$/.test(id)) break;
+    const size=fsz(off+4); if(!size||size>bytes.length-off-10) break;
+    if(id[0]==='T'){
+      const data=bytes.slice(off+10,off+10+size); let v;
+      if(id==='TXXX'){const raw=dec(data,true),i=raw.indexOf('\0');v=(i>=0?raw.slice(i+1):raw).replace(/\0/g,'').trim()}
+      else v=dec(data);
+      if(v) out.push({id,value:v});
+    }
+    off+=10+size;
+  }
+  return out;
+}
+function radioSamples(samples){
+  (samples||[]).forEach(sm=>{
+    const tags=parseID3(sm.data); if(!tags.length) return;
+    const g=id=>(tags.find(t=>t.id===id)||{}).value;
+    let artist=g('TPE1'), title=g('TIT2');
+    if(title&&!artist){const m=title.match(/^(.+?)\s+-\s+(.+)$/);if(m){artist=m[1].trim();title=m[2].trim()}}
+    if(!title){
+      for(const t of tags){const m=String(t.value).replace(/^StreamTitle=/i,'').replace(/^['"]|['"]$/g,'').trim().match(/^(.+?)\s+-\s+(.+)$/);if(m){artist=m[1].trim();title=m[2].trim();break}}
+    }
+    if(title) onRadioMeta(artist||'',title,g('TALB'));
+  });
+}
+function onRadioMeta(artist,title,alb){
+  const key=(artist+'|'+title).toLowerCase();
+  if(!radioOn||key===radioKey) return;
+  radioKey=key;
+  const t={title,artist:artist||(radioInfo&&radioInfo.artist&&radioInfo.artist.name)||'',album:alb||'',features:[],albumId:null,artistId:null,duration:0,youtubeId:null,_radio:true,_year:''};
+  nowT=t; queue=[t]; qi=0; refreshNow(); setMedia(t,null);
+  radioLookup(t,key);
+}
+// Find the album + year for the song on the air. Prefers a studio album (earliest), then EP/single; ignores compilations/live.
+async function radioLookup(t,key){
+  try{
+    const d=await mbQ('recording/?query='+enc('recording:"'+t.title.replace(/["\\]/g,' ')+'" AND artist:"'+t.artist.replace(/["\\]/g,' ')+'"')+'&limit=5&fmt=json');
+    if(radioKey!==key||!d) return;
+    const recs=d.recordings||[], tn=norm2(t.title), rec=recs.find(r=>norm2(r.title)===tn)||recs[0]; if(!rec) return;
+    const c0=(rec['artist-credit']||[]).find(x=>x.artist&&x.artist.id);
+    if(c0){t.artistId=c0.artist.id;if(!t.artist)t.artist=c0.name||c0.artist.name}
+    const rels=(rec.releases||[]).map(r=>({r,g:r['release-group']})).filter(x=>x.g);
+    const score=x=>{const pt=x.g['primary-type'],sec=(x.g['secondary-types']||[]).join(' ').toLowerCase();let s=pt==='Album'?3:pt==='EP'?2:pt==='Single'?1.5:0;if(/compilation|live|remix|dj-mix|soundtrack|demo/.test(sec))s-=3;return s};
+    const yr=x=>parseInt(String(x.r.date||x.g['first-release-date']||'').slice(0,4))||9999;
+    const best=rels.sort((a,b)=>score(b)-score(a)||yr(a)-yr(b))[0];
+    if(best){
+      t.albumId=best.g.id; t.albumType=best.g['primary-type']||'Album'; t.album=best.g.title||best.r.title||t.album;
+      t._year=yr(best)<9999?String(yr(best)):''; t.albumArt='https://coverartarchive.org/release-group/'+best.g.id+'/front';
+    }
+    if(rec.length) t.duration=rec.length/1000;
+    refreshNow(); setMedia(t,null);
+  }catch{}
+}
+async function startRadio(st){
+  stopRadio(true);
+  try{if(ytPlayer)ytPlayer.pauseVideo()}catch{}
+  quizMode=false; radioOn=true; radioInfo=st; radioKey='';
+  const base={title:st.name,artist:'Live radio',album:'',features:[],albumId:null,artistId:(st.artist&&st.artist.id)||null,duration:0,youtubeId:null,_radio:true,_year:''};
+  nowT=base; queue=[base]; qi=0; playing=false; curTime=0; curDur=0;
+  updateSb(); gotoNow(); refreshNow(); toast('Connecting to '+st.name+'…');
+  const audio=radioAudioEl(); audio.volume=vol/100;
+  try{
+    const Hls=await loadHls().catch(()=>null);
+    if(!radioOn||radioInfo!==st) return;                       // switched away while loading
+    if(Hls&&Hls.isSupported&&Hls.isSupported()){
+      radioHls=new Hls({enableWorker:true});
+      radioHls.loadSource(st.url); radioHls.attachMedia(audio);
+      radioHls.on(Hls.Events.MANIFEST_PARSED,()=>{const p=audio.play();if(p&&p.catch)p.catch(()=>toast('Tap play to start the radio'))});
+      radioHls.on(Hls.Events.FRAG_PARSING_METADATA,(e,d)=>radioSamples(d&&d.samples));
+      radioHls.on(Hls.Events.ERROR,(e,d)=>{if(d&&d.fatal){toast('Station unavailable');stopRadio()}});
+    }else if(audio.canPlayType&&audio.canPlayType('application/vnd.apple.mpegurl')){
+      audio.src=st.url; const p=audio.play(); if(p&&p.catch)p.catch(()=>toast('Tap play to start the radio'));
+    }else{toast('This browser can\u2019t play HLS radio');stopRadio()}
+  }catch(e){toast('Could not start the radio');stopRadio()}
+}
+function stopRadio(keep){
+  if(radioHls){try{radioHls.destroy()}catch{}radioHls=null}
+  const a=document.querySelector('#radio-audio');
+  if(a){try{a.pause()}catch{}a.removeAttribute('src');try{a.load()}catch{}}
+  if(radioOn&&!keep){radioOn=false;radioInfo=null;nowT=null;queue=[];qi=-1;playing=false;updateSb();refreshNow()}
+  else radioOn=false;
+}
+// ── finding stations ──
+const radioSlug=n=>norm(n).replace(/[^a-z0-9]/g,'');
+function radioUrls(a){
+  const nm=ARTIST_ALIAS[a.name]||a.name, slugs=dedupeBy([radioSlug(nm),radioSlug(nm.replace(/^the\s+/i,''))],x=>x).filter(Boolean);
+  const base='https://live.mystreaming.net/er/';
+  return {radio:slugs.map(s=>base+s+'/playlist.m3u8'),hits:slugs.map(s=>base+s+'hits/playlist.m3u8')};
+}
+async function radioProbe(url){
+  const ck='ipod_radio:'+url, c=artGet(ck); if(c!==undefined) return c;
+  try{
+    const r=await fetchTO(url,6000);
+    if(r.ok){const txt=await r.text();const yes=/#EXTM3U/.test(txt);artSet(ck,yes?'yes':'no');return yes?'yes':'no'}
+    if([403,404,410].includes(r.status)){artSet(ck,'no');return 'no'}
+    return 'unknown';
+  }catch{return 'unknown'}                                // blocked/offline: can't tell, let the player try
+}
+function radioStatus(a,kind){
+  const k=(a.id||a.name)+'|'+kind; if(radioMem.has(k)) return radioMem.get(k);
+  const p=(async()=>{
+    const urls=radioUrls(a)[kind]; let unk=null;
+    for(const u of urls){const r=await radioProbe(u);if(r==='yes')return {status:'yes',url:u};if(r==='unknown'&&!unk)unk=u}
+    return unk?{status:'unknown',url:unk}:{status:'no',url:urls[0]};
+  })();
+  radioMem.set(k,p); return p;
+}
+async function radioResolve(a,kind){const r=await radioStatus(a,kind);radioDone.set((a.id||a.name)+'|'+kind,r);return r}
+const radioName=(a,kind)=>kind==='hits'?a.name+' Hits Radio':a.name+' Radio';
+const radioArt=(a,kind)=>()=>Promise.resolve(artistCoverSpec(a,kind==='hits'?'hits':'radio'));
+const radioStation=(a,kind,r)=>({kind,name:radioName(a,kind),url:r.url,artist:a});
+// "Live Radio" shelf on an artist's page (only appears when that artist has a station)
+function radioShelf(s,a){
+  Promise.all(['radio','hits'].map(kind=>radioResolve(a,kind).then(r=>({kind,r})))).then(res=>{
+    if(!stack.includes(s)) return;
+    const items=res.filter(x=>x.r.status!=='no').map(x=>({label:radioName(a,x.kind),sub:x.r.status==='yes'?'Live now':'Live',art:radioArt(a,x.kind),onSelect:()=>startRadio(radioStation(a,x.kind,x.r))}));
+    if(!items.length) return;
+    const i=s.blocks.findIndex(b=>b.key==='apl');
+    s.blocks.splice(i>=0?i+1:s.blocks.length,0,{key:'radio',kind:'shelf',title:'Live Radio',items});
+    refreshStore(s);
+  }).catch(()=>{});
+}
+function artistRadioMenu(a){
+  const sc=listScreen('Live Radio',()=>['radio','hits'].map(kind=>{
+    const r=radioDone.get((a.id||a.name)+'|'+kind), art=radioArt(a,kind), name=radioName(a,kind);
+    if(!r) return {label:name,sub:'Checking for this station…',art,onSelect:()=>toast('Checking…')};
+    if(r.status==='no') return {label:name,sub:'No station found for '+a.name,art,onSelect:()=>toast('No station for '+a.name)};
+    return {label:name,sub:r.status==='yes'?'Live now':'Live (couldn\u2019t verify)',art,chev:1,onSelect:()=>startRadio(radioStation(a,kind,r))};
+  }),{rowH:'two',preview:true});
+  ['radio','hits'].forEach(kind=>{if(!radioDone.has((a.id||a.name)+'|'+kind))radioResolve(a,kind).then(()=>{if(scr()===sc)render()}).catch(()=>{})});
+  return sc;
+}
+// Discover → Live Radio: every artist we know, stations appear as they're confirmed
+function radioBrowse(){
+  const arts=()=>{
+    const lib=libArtists().filter(a=>a.id), cached=Object.entries(jget('ipod_store_ids',{})).map(([name,id])=>({name,id}));
+    return dedupeBy([...lib,...STORE_KNOWN,...cached],a=>a.id).filter(a=>!isHiddenArtist(a)).slice(0,24);
+  };
+  const sc=listScreen('Live Radio',()=>{
+    const out=[]; let pending=0;
+    arts().forEach(a=>['radio','hits'].forEach(kind=>{
+      const r=radioDone.get(a.id+'|'+kind);
+      if(!r){pending++;return}
+      if(r.status==='no') return;
+      out.push({label:radioName(a,kind),sub:r.status==='yes'?'Live now':'Live',art:radioArt(a,kind),chev:1,onSelect:()=>startRadio(radioStation(a,kind,r))});
+    }));
+    if(pending) out.push({label:'Checking '+pending+' stations…',sub:'Not every artist has a station',onSelect:()=>toast('Still checking…')});
+    return out;
+  },{rowH:'two',preview:true,empty:'No stations found'});
+  (async()=>{
+    const jobs=[]; arts().forEach(a=>['radio','hits'].forEach(kind=>{if(!radioDone.has(a.id+'|'+kind))jobs.push([a,kind])}));
+    for(let i=0;i<jobs.length;i+=4){await Promise.all(jobs.slice(i,i+4).map(([a,k])=>radioResolve(a,k).catch(()=>{})));if(scr()===sc)render()}
+  })();
+  return sc;
+}
 
 /* ═════════ boot ═════════ */
 applyPrefs();
