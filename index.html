@@ -521,7 +521,7 @@ const artistLine=t=>[t.artist,...(t.features||[]).map(f=>f.name)].filter(Boolean
 /* ═════════ library (shared localStorage keys with the main app) ═════════ */
 const vkey=t=>(t.title||'').toLowerCase().trim()+'::'+(t.artist||'').toLowerCase().trim();
 const sameT=(a,b)=>!!a&&!!b&&vkey(a)===vkey(b);
-const slim=t=>{const o={...t};delete o._art;delete o._force;delete o._counted;delete o._radio;delete o._radioSaved;return o};
+const slim=t=>{const o={...t};delete o._art;delete o._force;delete o._counted;delete o._radio;delete o._radioSaved;delete o._cands;delete o._match;delete o._nonSong;return o};
 const getFavs=()=>jget('favorites',[]), getRecent=()=>jget('recent',[]), getPls=()=>jget('playlists',{});
 const isFav=t=>!!t&&getFavs().some(x=>sameT(x,t));
 function toggleFav(t){let f=getFavs();if(f.some(x=>sameT(x,t))){f=f.filter(x=>!sameT(x,t));toast('Removed from Favorites')}else{f.unshift(slim(t));toast('Added to Favorites ♥')}jset('favorites',f)}
@@ -808,7 +808,7 @@ function fillNow(force){
   $('#np-t').textContent=nowT.title; $('#np-a').textContent=artistLine(nowT); $('#np-al').textContent=(nowT.album||'')+(nowT._year?(nowT.album?' · ':'')+nowT._year:'');
   $('#np-st').textContent=stars(getRating(nowT))+(npMode==='rating'?'  ◂ turn to rate':'');
   $('#np-ic').textContent=[radioOn?'📻 LIVE':(qi+1)+' of '+queue.length,shuffleOn?'🔀':'',['','🔁','🔂'][repeatMode],isFav(nowT)?'♥':'',SPEEDS[speedIdx]!==1?SPEEDS[speedIdx]+'×':''].filter(Boolean).join('  ');
-  const nx=shuffleOn?null:queue[qi+1]; $('#np-next').textContent=radioOn?(radioInfo?radioInfo.name:''):(nx?'Next: '+nx.title:(shuffleOn?'Shuffle on':''));
+  const nx=shuffleOn?null:queue[qi+1]; $('#np-next').textContent=radioOn?(radioInfo?radioInfo.name+(nowT._nonSong?'':nowT._match==='ok'?' \u00b7 \u2713 matched':nowT._match==='likely'?' \u00b7 \u2248 best match':nowT._match==='none'?' \u00b7 unverified':nowT._radio&&nowT.artist!=='Live radio'?' \u00b7 matching\u2026':''):''):(nx?'Next: '+nx.title:(shuffleOn?'Shuffle on':''));
   const key=vkey(nowT)+'|'+(nowT.albumId||'');
   if(force||npArtFor!==key){
     npArtFor=key;
@@ -987,6 +987,7 @@ function ctxMenu(){
     t.artistId&&{label:'More by '+t.artist,chev:1,onSelect:()=>{closeCtx();openMix('This Is '+t.artist,()=>artistMix({id:t.artistId,name:t.artist},'top'))}},
     {label:'Lyrics',chev:1,onSelect:()=>{closeCtx();openLyrics(t)}},
     isNow&&!radioOn&&{label:'Video',chev:1,onSelect:()=>{closeCtx();openVideo()}},
+    isNow&&radioOn&&nowT&&nowT._cands&&nowT._cands.length>0&&{label:'Fix Song Match',chev:1,onSelect:()=>{closeCtx();push(radioFixList(nowT))}},
     isNow&&radioOn&&{label:'Stop Radio',onSelect:()=>{closeCtx();stopRadio();toast('Radio stopped')}},
     isNow&&{label:'Up Next',chev:1,onSelect:()=>{closeCtx();push(queueScreen())}},
     isNow&&{label:'Shuffle',value:()=>shuffleOn?'On':'Off',onSelect:()=>{shuffleOn=!shuffleOn;updateSb();render()}},
@@ -3308,56 +3309,125 @@ function onRadioMeta(artist,title,alb){
   const key=(artist+'|'+title).toLowerCase();
   if(!radioOn||key===radioKey) return;
   radioKey=key;
-  const t={title,artist:artist||(radioInfo&&radioInfo.artist&&radioInfo.artist.name)||'',album:alb||'',features:[],albumId:null,artistId:null,duration:0,youtubeId:null,_radio:true,_year:''};
+  const stA=radioInfo&&radioInfo.artist&&radioInfo.artist.name||'';
+  if(stA&&artist&&titleSim(title,stA)>=.85&&titleSim(mainArtistOf(artist),stA)<.6){const x=artist;artist=title;title=x}   // station sent "Title - Artist" the wrong way round
+  const t={title,artist:artist||stA,album:alb||'',features:[],albumId:null,artistId:null,duration:0,youtubeId:null,_radio:true,_year:'',_match:null};
   nowT=t; queue=[t]; qi=0; refreshNow(); setMedia(t,null);
   radioLookup(t,key);
 }
-// Find the album + year + cover for the song on the air. Prefers a studio album (earliest), then EP/single; skips
-// compilations/live; and only settles on an album whose cover art actually exists.
-const cleanTitle=s=>String(s||'').replace(/\s*[\(\[][^\)\]]*[\)\]]/g,' ').replace(/\s+-\s+(radio edit|single version|album version|remaster.*|live.*|extended.*)$/i,'').replace(/\s+/g,' ').trim();
+// ───────── Matching what the station says is playing to the real song ─────────
+// Station tags can be misspelled, reversed, or carry extras like "(Radio Edit)". So: search several ways (exact, fuzzy,
+// the station artist's own catalogue), score every candidate on title + artist similarity, and only call it a match
+// when both agree. Anything below that is shown as "unverified" instead of guessing an album.
+const nz=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim();
+function lev(a,b){
+  if(a===b) return 0; const m=a.length,n=b.length; if(!m) return n; if(!n) return m;
+  let p=Array.from({length:n+1},(_,j)=>j);
+  for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}
+  return p[n];
+}
+const strSim=(a,b)=>(!a||!b)?0:a===b?1:1-lev(a,b)/Math.max(a.length,b.length);
+const cleanTitle=s=>String(s||'').replace(/\s*[\(\[][^\)\]]*[\)\]]/g,' ').replace(/\s+(?:ft\.?|feat\.?|featuring)\s+.*$/i,' ').replace(/\s+-\s+(radio edit|single version|album version|remaster.*|live.*|extended.*|official.*|lyrics?.*|explicit.*|clean.*)$/i,'').replace(/\s+/g,' ').trim();
 const mainArtistOf=s=>String(s||'').split(/\s+(?:ft\.?|feat\.?|featuring|with)\s+|\s*[,&;]\s*/i)[0].trim();
-function radioSaveSong(t){
-  if(prefs.radioSave===false||!t||!t.title||!t.artist||t._radioSaved) return;
-  t._radioSaved=true;
-  const p=getPls(), arr=p['Heard on Radio']||[], k=vkey(t);
+function titleSim(a,b){
+  const x=nz(cleanTitle(a)), y=nz(cleanTitle(b)); if(!x||!y) return 0; if(x===y) return 1;
+  let s=strSim(x,y); const tx=x.split(' '), ty=y.split(' '), n=tx.filter(w=>ty.includes(w)).length;
+  s=Math.max(s,.95*n/Math.max(tx.length,ty.length));
+  const dir=(A,B)=>{let num=0,den=0;A.forEach(w=>{den+=w.length;num+=w.length*Math.max(...B.map(v=>strSim(w,v)))});return den?num/den:0};   // word-by-word, so one bad word doesn't sink the title
+  s=Math.max(s,.97*(dir(tx,ty)+dir(ty,tx))/2);
+  if(Math.min(x.length,y.length)>=4&&(x.includes(y)||y.includes(x))) s=Math.max(s,.86);
+  return s;
+}
+const credNames=r=>(r['artist-credit']||[]).map(c=>(c.artist&&c.artist.name)||c.name||'').filter(Boolean);
+const credLine=r=>(r['artist-credit']||[]).map(c=>((c.name||(c.artist&&c.artist.name)||'')+(c.joinphrase||''))).join('').trim();
+function artistSim(names,r){
+  const creds=credNames(r).map(nz), all=creds.concat(creds.length>1?[creds.join(' ')]:[]); let best=0;
+  names.map(nz).filter(Boolean).forEach(a=>all.forEach(c=>{best=Math.max(best,strSim(a,c),(Math.min(a.length,c.length)>=3&&(c.includes(a)||a.includes(c)))?.9:0)}));
+  return best;
+}
+const NONSONG=/^(advert(isement|ising)?|commercial|station id|jingle|promo(tion)?|news|traffic|weather|sweeper|liner|id)\b/i;
+const relScore=x=>{const pt=x.g['primary-type'],sec=(x.g['secondary-types']||[]).join(' ').toLowerCase();let s=pt==='Album'?3:pt==='EP'?2:pt==='Single'?1.5:0;if(/compilation|live|remix|dj-mix|soundtrack|demo/.test(sec))s-=3;return s};
+const relYear=x=>parseInt(String(x.r.date||x.g['first-release-date']||'').slice(0,4))||9999;
+function bestRelease(recs){
+  const seen=new Set(), rels=[];
+  recs.forEach(r=>(r.releases||[]).forEach(x=>{const g=x['release-group'];if(g&&!seen.has(g.id)){seen.add(g.id);rels.push({r:x,g})}}));
+  return rels.sort((a,b)=>relScore(b)-relScore(a)||relYear(a)-relYear(b));
+}
+function radioSaveSong(t,force){
+  if(prefs.radioSave===false||!t||!t.title||!t.artist) return;
+  if(t._radioSaved&&!force) return; t._radioSaved=true;
+  const p=getPls(); let arr=p['Heard on Radio']||[];
+  if(t._savedKey) arr=arr.filter(x=>vkey(x)!==t._savedKey);
+  const k=vkey(t); t._savedKey=k;
   p['Heard on Radio']=[slim(t),...arr.filter(x=>vkey(x)!==k)].slice(0,100);
   jset('playlists',p);
 }
+async function radioCandidates(t,key){
+  const stA=radioInfo&&radioInfo.artist, title=cleanTitle(t.title)||t.title;
+  const rA=String(t.artist||'').split(/\s+(?:ft\.?|feat\.?|featuring|with)\s+|\s*[,&;]\s*/i).map(x=>x.trim()).filter(Boolean);
+  const names=[...rA,...(stA?[stA.name]:[])], mainName=rA[0]||(stA&&stA.name)||'';
+  const clean=x=>String(x).replace(/["\\]/g,' ');
+  const toks=nz(title).split(' ').filter(w=>w.length>1||/\d/.test(w)).slice(0,6);
+  const fuzzy=toks.length?'recording:('+toks.map(w=>w+'~').join(' AND ')+')':'recording:"'+clean(title)+'"';
+  const queries=[
+    ['recording:"'+clean(title)+'"'+(mainName?' AND artist:"'+clean(mainName)+'"':''),10],            // exact
+    [fuzzy+(mainName?' AND artist:"'+clean(mainName)+'"':''),15],                                      // misspelled title
+    [fuzzy,25],                                                                                        // misspelled artist too
+    ...(stA&&stA.id?[['arid:'+stA.id,100]]:[])                                                         // the station artist's own songs
+  ];
+  const pool=new Map(); let best=null;
+  const score=r=>{const ts=titleSim(title,r.title),as=artistSim(names,r);return {r,ts,as,sc:ts*.7+as*.3+((r.releases||[]).length?.01:0)}};
+  for(const [q,lim] of queries){
+    const d=await mbQ('recording/?query='+enc(q)+'&limit='+lim+'&fmt=json').catch(()=>null);
+    if(radioKey!==key) return null;
+    ((d&&d.recordings)||[]).forEach(r=>{const k=r.id||(nz(r.title)+'|'+credNames(r).join(','));if(!pool.has(k))pool.set(k,score(r))});
+    best=[...pool.values()].sort((a,b)=>b.sc-a.sc)[0];
+    if(best&&best.ts>=.95&&best.as>=.85) break;                                                       // exact enough: stop searching
+  }
+  return {pool:[...pool.values()].sort((a,b)=>b.sc-a.sc),best};
+}
+const radioVerdict=b=>!b?'none':(b.ts>=.82&&b.as>=.6)?'ok':(b.ts>=.7&&b.as>=.85)?'likely':'none';
+function radioCandList(pool){
+  const seen=new Set(), out=[];
+  pool.filter(x=>x.sc>=.25).forEach(x=>{
+    const k=nz(x.r.title)+'|'+nz(credLine(x.r)); if(seen.has(k)||out.length>=6) return; seen.add(k);
+    const b=bestRelease([x.r])[0], c0=(x.r['artist-credit']||[]).find(c=>c.artist&&c.artist.id);
+    out.push({title:x.r.title,artist:credLine(x.r),artistId:c0?c0.artist.id:null,albumId:b?b.g.id:null,album:b?b.g.title:'',albumType:b?(b.g['primary-type']||'Album'):'',year:b&&relYear(b)<9999?String(relYear(b)):'',length:x.r.length||0});
+  });
+  return out;
+}
+function applyRadioCand(t,c){
+  t.title=c.title; t.artist=c.artist||t.artist; t.artistId=c.artistId||t.artistId; t.albumId=c.albumId; t.album=c.album||''; t.albumType=c.albumType||'Album';
+  t._year=c.year||''; t.albumArt=c.albumId?'https://coverartarchive.org/release-group/'+c.albumId+'/front':null; if(c.length) t.duration=c.length/1000;
+  t._match='ok'; refreshNow(); setMedia(t,null); radioSaveSong(t,true);
+}
+function radioFixList(t){
+  return listScreen('Pick the right song',()=>[
+    ...(t._cands||[]).map(c=>({label:c.title,sub:c.artist+(c.album?' \u00b7 '+c.album:'')+(c.year?' \u00b7 '+c.year:''),art:()=>c.albumId?albumArt(c.albumId,c.artistId):Promise.resolve(null),onSelect:()=>{applyRadioCand(t,c);back();toast('Updated')}})),
+    {label:'Keep what the station sent',sub:'Leave as is',onSelect:()=>back()}
+  ],{rowH:'two',preview:true});
+}
 async function radioLookup(t,key){
   try{
-    const title=cleanTitle(t.title)||t.title, main=mainArtistOf(t.artist||(radioInfo&&radioInfo.artist&&radioInfo.artist.name)||'');
-    const clean=x=>String(x).replace(/["\\]/g,' ');
-    const tn=norm2(title), mn=norm2(main), credOf=r=>(r['artist-credit']||[]).map(c=>norm2((c.artist&&c.artist.name)||c.name||'')).join(' ');
-    let d=await mbQ('recording/?query='+enc('recording:"'+clean(title)+'"'+(main?' AND artist:"'+clean(main)+'"':''))+'&limit=8&fmt=json');
-    if(radioKey!==key) return;
-    let recs=((d&&d.recordings)||[]).filter(r=>norm2(cleanTitle(r.title))===tn);
-    if(!recs.length&&main){                                   // retry on the title alone, keep only this artist's recordings
-      d=await mbQ('recording/?query='+enc('recording:"'+clean(title)+'"')+'&limit=12&fmt=json');
-      if(radioKey!==key) return;
-      recs=((d&&d.recordings)||[]).filter(r=>norm2(cleanTitle(r.title))===tn&&credOf(r).includes(mn));
-    }
-    recs.sort((a,b)=>(credOf(b).includes(mn)?1:0)-(credOf(a).includes(mn)?1:0));
-    const rec=recs[0];
-    if(rec){
-      const c0=(rec['artist-credit']||[]).find(x=>x.artist&&x.artist.id); if(c0){t.artistId=c0.artist.id;if(!t.artist)t.artist=c0.name||c0.artist.name}
-      if(cleanTitle(t.title)===t.title) t.title=rec.title;     // proper capitalisation from the database
-      if(rec.length) t.duration=rec.length/1000;
-      const seen=new Set(), rels=[];
-      recs.slice(0,5).forEach(r=>(r.releases||[]).forEach(x=>{const g=x['release-group'];if(g&&!seen.has(g.id)){seen.add(g.id);rels.push({r:x,g})}}));
-      const score=x=>{const pt=x.g['primary-type'],sec=(x.g['secondary-types']||[]).join(' ').toLowerCase();let s=pt==='Album'?3:pt==='EP'?2:pt==='Single'?1.5:0;if(/compilation|live|remix|dj-mix|soundtrack|demo/.test(sec))s-=3;return s};
-      const yr=x=>parseInt(String(x.r.date||x.g['first-release-date']||'').slice(0,4))||9999;
-      const cands=rels.sort((a,b)=>score(b)-score(a)||yr(a)-yr(b)).slice(0,4);
-      let best=null,art=null;
-      for(const c of cands){const u=await albumArt(c.g.id,t.artistId).catch(()=>null);if(radioKey!==key)return;if(u){best=c;art=u;break}}
-      if(!best) best=cands[0];
-      if(best){
-        t.albumId=best.g.id; t.albumType=best.g['primary-type']||'Album'; t.album=best.g.title||best.r.title||t.album;
-        t._year=yr(best)<9999?String(yr(best)):''; t.albumArt=art||('https://coverartarchive.org/release-group/'+best.g.id+'/front');
-      }
+    if(NONSONG.test(String(t.title).trim())||(radioInfo&&nz(t.title)===nz(radioInfo.name))){t._match='none';t._nonSong=true;refreshNow();return}
+    const res=await radioCandidates(t,key); if(!res) return;
+    const {pool,best}=res, v=radioVerdict(best);
+    t._cands=radioCandList(pool);
+    if(v==='none'){t._match='none';refreshNow();return}
+    t._match=v; const rec=best.r;
+    const c0=(rec['artist-credit']||[]).find(x=>x.artist&&x.artist.id); if(c0) t.artistId=c0.artist.id;
+    t.title=rec.title||t.title; t.artist=credLine(rec)||t.artist; if(rec.length) t.duration=rec.length/1000;
+    const same=pool.filter(x=>x.ts>=.9&&x.as>=.6).slice(0,5).map(x=>x.r), cands=bestRelease(same.length?same:[rec]).slice(0,4);
+    let pick=null,art=null;
+    for(const c of cands){const u=await albumArt(c.g.id,t.artistId).catch(()=>null);if(radioKey!==key)return;if(u){pick=c;art=u;break}}
+    if(!pick) pick=cands[0];
+    if(pick){
+      t.albumId=pick.g.id; t.albumType=pick.g['primary-type']||'Album'; t.album=pick.g.title||pick.r.title||t.album;
+      t._year=relYear(pick)<9999?String(relYear(pick)):''; t.albumArt=art||('https://coverartarchive.org/release-group/'+pick.g.id+'/front');
     }
     refreshNow(); setMedia(t,null);
   }catch{}
-  finally{ if(radioKey===key) radioSaveSong(t) }
+  finally{ if(radioKey===key&&(t._match==='ok'||t._match==='likely')) radioSaveSong(t) }
 }
 async function startRadio(st){
   stopRadio(true);
