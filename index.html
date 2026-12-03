@@ -521,7 +521,7 @@ const artistLine=t=>[t.artist,...(t.features||[]).map(f=>f.name)].filter(Boolean
 /* ═════════ library (shared localStorage keys with the main app) ═════════ */
 const vkey=t=>(t.title||'').toLowerCase().trim()+'::'+(t.artist||'').toLowerCase().trim();
 const sameT=(a,b)=>!!a&&!!b&&vkey(a)===vkey(b);
-const slim=t=>{const o={...t};delete o._art;delete o._force;delete o._counted;delete o._radio;delete o._radioSaved;delete o._cands;delete o._match;delete o._nonSong;return o};
+const slim=t=>{const o={...t};delete o._art;delete o._force;delete o._counted;delete o._radio;delete o._radioSaved;delete o._cands;delete o._match;delete o._nonSong;delete o._rk;delete o._savedKey;return o};
 const getFavs=()=>jget('favorites',[]), getRecent=()=>jget('recent',[]), getPls=()=>jget('playlists',{});
 const isFav=t=>!!t&&getFavs().some(x=>sameT(x,t));
 function toggleFav(t){let f=getFavs();if(f.some(x=>sameT(x,t))){f=f.filter(x=>!sameT(x,t));toast('Removed from Favorites')}else{f.unshift(slim(t));toast('Added to Favorites ♥')}jset('favorites',f)}
@@ -808,7 +808,7 @@ function fillNow(force){
   $('#np-t').textContent=nowT.title; $('#np-a').textContent=artistLine(nowT); $('#np-al').textContent=(nowT.album||'')+(nowT._year?(nowT.album?' · ':'')+nowT._year:'');
   $('#np-st').textContent=stars(getRating(nowT))+(npMode==='rating'?'  ◂ turn to rate':'');
   $('#np-ic').textContent=[radioOn?'📻 LIVE':(qi+1)+' of '+queue.length,shuffleOn?'🔀':'',['','🔁','🔂'][repeatMode],isFav(nowT)?'♥':'',SPEEDS[speedIdx]!==1?SPEEDS[speedIdx]+'×':''].filter(Boolean).join('  ');
-  const nx=shuffleOn?null:queue[qi+1]; $('#np-next').textContent=radioOn?(radioInfo?radioInfo.name+(nowT._nonSong?'':nowT._match==='ok'?' \u00b7 \u2713 matched':nowT._match==='likely'?' \u00b7 \u2248 best match':nowT._match==='none'?' \u00b7 unverified':nowT._radio&&nowT.artist!=='Live radio'?' \u00b7 matching\u2026':''):''):(nx?'Next: '+nx.title:(shuffleOn?'Shuffle on':''));
+  const nx=shuffleOn?null:queue[qi+1]; $('#np-next').textContent=radioOn?(radioInfo?radioInfo.name:''):(nx?'Next: '+nx.title:(shuffleOn?'Shuffle on':''));
   const key=vkey(nowT)+'|'+(nowT.albumId||'');
   if(force||npArtFor!==key){
     npArtFor=key;
@@ -983,11 +983,15 @@ function ctxMenu(){
     {label:isFav(t)?'Remove from Favorites':'Add to Favorites',onSelect:()=>{toggleFav(t);closeCtx();refreshNow()}},
     {label:'Add to Playlist',chev:1,onSelect:()=>pickPlaylist(t)},
     t.artistId&&{label:'Go to Artist',chev:1,onSelect:()=>{closeCtx();openArtist({id:t.artistId,name:t.artist})}},
+    ...(t.features||[]).filter(f=>f.id).slice(0,3).map(f=>({label:'Go to '+f.name,chev:1,onSelect:()=>{closeCtx();openArtist({id:f.id,name:f.name})}})),
     t.albumId&&{label:'Go to Album',chev:1,onSelect:()=>{closeCtx();openAlbum({id:t.artistId,name:t.artist},{id:t.albumId,title:t.album||'Album','primary-type':t.albumType})}},
     t.artistId&&{label:'More by '+t.artist,chev:1,onSelect:()=>{closeCtx();openMix('This Is '+t.artist,()=>artistMix({id:t.artistId,name:t.artist},'top'))}},
     {label:'Lyrics',chev:1,onSelect:()=>{closeCtx();openLyrics(t)}},
     isNow&&!radioOn&&{label:'Video',chev:1,onSelect:()=>{closeCtx();openVideo()}},
     isNow&&radioOn&&nowT&&nowT._cands&&nowT._cands.length>0&&{label:'Fix Song Match',chev:1,onSelect:()=>{closeCtx();push(radioFixList(nowT))}},
+    isNow&&radioOn&&nowT&&!nowT._nonSong&&{label:'Play Full Song',sub:'On YouTube',onSelect:()=>{closeCtx();playFrom([slim(nowT)],0)}},
+    isNow&&radioOn&&{label:'Just Played',chev:1,onSelect:()=>{closeCtx();push(radioHistoryScreen())}},
+    isNow&&radioOn&&radioInfo&&{label:isRadioFav(radioInfo)?'Remove Station from Favorites':'Add Station to Favorites',onSelect:()=>{toggleRadioFav(radioInfo);closeCtx();toast(isRadioFav(radioInfo)?'Station added to favorites':'Station removed')}},
     isNow&&radioOn&&{label:'Stop Radio',onSelect:()=>{closeCtx();stopRadio();toast('Radio stopped')}},
     isNow&&{label:'Up Next',chev:1,onSelect:()=>{closeCtx();push(queueScreen())}},
     isNow&&{label:'Shuffle',value:()=>shuffleOn?'On':'Off',onSelect:()=>{shuffleOn=!shuffleOn;updateSb();render()}},
@@ -3174,6 +3178,7 @@ function ensureMeta(t){
     const out={_mv:2}; let net=true;
     const cands=artistCandidates(t);
     for(const n of cands.slice(0,2)){try{const a=await resolveArtist(ARTIST_ALIAS[n]||n);if(a){out.artistId=a.id;break}}catch{}}
+    if((t.features||[]).length) out.features=await Promise.all(t.features.map(async f=>{if(f.id)return f;try{const a=await resolveArtist(ARTIST_ALIAS[f.name]||f.name);return {name:f.name,id:(a&&a.id)||null}}catch{return {name:f.name,id:null}}}));
     const alb=String(t.album||'').trim();
     if(!GENERIC_ALBUM.test(alb)){
       const akey='ipod_alb2:'+albKey(alb)+'::'+norm2(cands[0]||'');
@@ -3243,7 +3248,7 @@ const NYE_YEAR_LISTS=Array.from({length:10},(_,i)=>2010+i).map(y=>({label:"New Y
 /* ═════════ Live Radio (HLS streams with now-playing metadata) ═════════
    Station URLs follow  https://live.mystreaming.net/er/<artist>/playlist.m3u8  and  …/<artist>hits/playlist.m3u8
    (artist name with no spaces). Not every artist has one, so each station is probed before it's offered. */
-let radioOn=false, radioInfo=null, radioHls=null, radioKey='', _hlsP=null;
+let radioOn=false, radioInfo=null, radioHls=null, radioKey='', _hlsP=null, radioRetries=0;
 const radioDone=new Map(), radioMem=new Map();
 function radioAudioEl(){
   let a=document.querySelector('#radio-audio');
@@ -3305,13 +3310,26 @@ function radioSamples(samples){
     if(title) onRadioMeta(artist||'',title,g('TALB'));
   });
 }
+const FEAT_SPLIT=/\s*(?:,|&|\band\b|\bx\b)\s*/i;
+function parseFeats(title,artist){
+  let t=String(title||''), a=String(artist||''), feats=[];
+  let m=t.match(/\s*[\(\[]\s*(?:feat|ft|ftg|featuring)\b\.?\s*([^\)\]]+)[\)\]]/i);              // Song (feat. X)  /  Song [ftg. X]
+  if(m){feats.push(...m[1].split(FEAT_SPLIT));t=t.replace(m[0],' ')}
+  else{m=t.match(/\s+(?:feat|ft|ftg|featuring)\b\.?\s+(.+)$/i);if(m){feats.push(...m[1].split(FEAT_SPLIT));t=t.slice(0,m.index)}}   // Song ft. X
+  m=a.match(/^(.*?)\s+(?:feat|ft|ftg|featuring|with)\b\.?\s+(.+)$/i);                              // Artist feat. X
+  if(m){a=m[1];feats.push(...m[2].split(FEAT_SPLIT))}
+  const seen=new Set();
+  feats=feats.map(x=>x.trim()).filter(x=>x&&!seen.has(nz(x))&&seen.add(nz(x)));
+  return {title:t.replace(/\s+/g,' ').trim(),artist:a.trim(),feats};
+}
 function onRadioMeta(artist,title,alb){
   const key=(artist+'|'+title).toLowerCase();
   if(!radioOn||key===radioKey) return;
   radioKey=key;
   const stA=radioInfo&&radioInfo.artist&&radioInfo.artist.name||'';
   if(stA&&artist&&titleSim(title,stA)>=.85&&titleSim(mainArtistOf(artist),stA)<.6){const x=artist;artist=title;title=x}   // station sent "Title - Artist" the wrong way round
-  const t={title,artist:artist||stA,album:alb||'',features:[],albumId:null,artistId:null,duration:0,youtubeId:null,_radio:true,_year:'',_match:null};
+  const pf=parseFeats(title,artist);
+  const t={title:pf.title||title,artist:pf.artist||stA,album:alb||'',features:pf.feats.map(name=>({name,id:null})),albumId:null,artistId:null,duration:0,youtubeId:null,_radio:true,_year:'',_match:null};
   nowT=t; queue=[t]; qi=0; refreshNow(); setMedia(t,null);
   radioLookup(t,key);
 }
@@ -3339,6 +3357,7 @@ function titleSim(a,b){
   return s;
 }
 const credNames=r=>(r['artist-credit']||[]).map(c=>(c.artist&&c.artist.name)||c.name||'').filter(Boolean);
+function credSplit(r){const cs=(r['artist-credit']||[]).map(c=>({name:(c.artist&&c.artist.name)||c.name||'',id:(c.artist&&c.artist.id)||null})).filter(c=>c.name);return {main:cs[0]||{name:'',id:null},feats:cs.slice(1)}}
 const credLine=r=>(r['artist-credit']||[]).map(c=>((c.name||(c.artist&&c.artist.name)||'')+(c.joinphrase||''))).join('').trim();
 function artistSim(names,r){
   const creds=credNames(r).map(nz), all=creds.concat(creds.length>1?[creds.join(' ')]:[]); let best=0;
@@ -3391,32 +3410,54 @@ function radioCandList(pool){
   const seen=new Set(), out=[];
   pool.filter(x=>x.sc>=.25).forEach(x=>{
     const k=nz(x.r.title)+'|'+nz(credLine(x.r)); if(seen.has(k)||out.length>=6) return; seen.add(k);
-    const b=bestRelease([x.r])[0], c0=(x.r['artist-credit']||[]).find(c=>c.artist&&c.artist.id);
-    out.push({title:x.r.title,artist:credLine(x.r),artistId:c0?c0.artist.id:null,albumId:b?b.g.id:null,album:b?b.g.title:'',albumType:b?(b.g['primary-type']||'Album'):'',year:b&&relYear(b)<9999?String(relYear(b)):'',length:x.r.length||0});
+    const b=bestRelease([x.r])[0], cs=credSplit(x.r);
+    out.push({title:x.r.title,artist:cs.main.name,artistId:cs.main.id,features:cs.feats,albumId:b?b.g.id:null,album:b?b.g.title:'',albumType:b?(b.g['primary-type']||'Album'):'',year:b&&relYear(b)<9999?String(relYear(b)):'',length:x.r.length||0});
   });
   return out;
 }
+const mergeFeats=(a,b)=>{const seen=new Set(),out=[];[...(a||[]),...(b||[])].forEach(f=>{const k=nz(f.name);if(k&&!seen.has(k)){seen.add(k);out.push({name:f.name,id:f.id||null})}else if(k&&f.id){const e=out.find(x=>nz(x.name)===k);if(e&&!e.id)e.id=f.id}});return out};
+async function resolveFeatureIds(t){
+  await Promise.all((t.features||[]).filter(f=>!f.id).map(async f=>{try{const a=await resolveArtist(ARTIST_ALIAS[f.name]||f.name);if(a&&a.id)f.id=a.id}catch{}}));
+}
 function applyRadioCand(t,c){
-  t.title=c.title; t.artist=c.artist||t.artist; t.artistId=c.artistId||t.artistId; t.albumId=c.albumId; t.album=c.album||''; t.albumType=c.albumType||'Album';
+  t.title=c.title; t.artist=c.artist||t.artist; t.artistId=c.artistId||t.artistId; t.features=mergeFeats(c.features,[]);
+  t.albumId=c.albumId; t.album=c.album||''; t.albumType=c.albumType||'Album';
   t._year=c.year||''; t.albumArt=c.albumId?'https://coverartarchive.org/release-group/'+c.albumId+'/front':null; if(c.length) t.duration=c.length/1000;
-  t._match='ok'; refreshNow(); setMedia(t,null); radioSaveSong(t,true);
+  t._match='ok'; refreshNow(); setMedia(t,null); radioSaveSong(t,true); radioPushHist(t);
 }
 function radioFixList(t){
   return listScreen('Pick the right song',()=>[
-    ...(t._cands||[]).map(c=>({label:c.title,sub:c.artist+(c.album?' \u00b7 '+c.album:'')+(c.year?' \u00b7 '+c.year:''),art:()=>c.albumId?albumArt(c.albumId,c.artistId):Promise.resolve(null),onSelect:()=>{applyRadioCand(t,c);back();toast('Updated')}})),
+    ...(t._cands||[]).map(c=>({label:c.title,sub:[c.artist,...(c.features||[]).map(f=>f.name)].join(', ')+(c.album?' \u00b7 '+c.album:'')+(c.year?' \u00b7 '+c.year:''),art:()=>c.albumId?albumArt(c.albumId,c.artistId):Promise.resolve(null),onSelect:()=>{applyRadioCand(t,c);back();toast('Updated')}})),
     {label:'Keep what the station sent',sub:'Leave as is',onSelect:()=>back()}
   ],{rowH:'two',preview:true});
+}
+// "Just Played" history for this session
+let radioHist=[];
+function radioPushHist(t){
+  if(!t||t._nonSong||!t.title) return;
+  if(!t._rk) t._rk=Math.random().toString(36).slice(2);
+  const snap=Object.assign({...slim(t),_station:radioInfo?radioInfo.name:''},{_rk:t._rk});
+  radioHist=[snap,...radioHist.filter(x=>x._rk!==t._rk&&vkey(x)!==vkey(snap))].slice(0,30);   // a repeat moves to the top
+}
+function radioHistoryScreen(){
+  return listScreen('Just Played',()=>radioHist.length?radioHist.map(t=>({label:t.title,sub:artistLine(t)+(t.album?' \u00b7 '+t.album:''),track:t,art:()=>trackArt(t),onSelect:()=>ctxMenu()})):[{label:'Nothing yet',sub:'Songs show up here as they play',onSelect:()=>{}}],{rowH:'two',preview:true});
 }
 async function radioLookup(t,key){
   try{
     if(NONSONG.test(String(t.title).trim())||(radioInfo&&nz(t.title)===nz(radioInfo.name))){t._match='none';t._nonSong=true;refreshNow();return}
+    const stA=radioInfo&&radioInfo.artist;
+    if(stA&&stA.id&&titleSim(t.artist,stA.name)>=.85) t.artistId=stA.id;                 // link the station's own artist right away
     const res=await radioCandidates(t,key); if(!res) return;
     const {pool,best}=res, v=radioVerdict(best);
     t._cands=radioCandList(pool);
-    if(v==='none'){t._match='none';refreshNow();return}
-    t._match=v; const rec=best.r;
-    const c0=(rec['artist-credit']||[]).find(x=>x.artist&&x.artist.id); if(c0) t.artistId=c0.artist.id;
-    t.title=rec.title||t.title; t.artist=credLine(rec)||t.artist; if(rec.length) t.duration=rec.length/1000;
+    if(v==='none'){
+      t._match='none';
+      if(!t.artistId){try{const a=await resolveArtist(ARTIST_ALIAS[t.artist]||t.artist);if(a&&a.id&&radioKey===key)t.artistId=a.id}catch{}}
+      await resolveFeatureIds(t); refreshNow(); return;
+    }
+    t._match=v; const rec=best.r, cs=credSplit(rec);
+    t.artistId=cs.main.id||t.artistId; t.title=rec.title||t.title; t.artist=cs.main.name||t.artist;
+    t.features=mergeFeats(cs.feats,t.features); if(rec.length) t.duration=rec.length/1000;
     const same=pool.filter(x=>x.ts>=.9&&x.as>=.6).slice(0,5).map(x=>x.r), cands=bestRelease(same.length?same:[rec]).slice(0,4);
     let pick=null,art=null;
     for(const c of cands){const u=await albumArt(c.g.id,t.artistId).catch(()=>null);if(radioKey!==key)return;if(u){pick=c;art=u;break}}
@@ -3425,14 +3466,14 @@ async function radioLookup(t,key){
       t.albumId=pick.g.id; t.albumType=pick.g['primary-type']||'Album'; t.album=pick.g.title||pick.r.title||t.album;
       t._year=relYear(pick)<9999?String(relYear(pick)):''; t.albumArt=art||('https://coverartarchive.org/release-group/'+pick.g.id+'/front');
     }
-    refreshNow(); setMedia(t,null);
+    await resolveFeatureIds(t); refreshNow(); setMedia(t,null);
   }catch{}
-  finally{ if(radioKey===key&&(t._match==='ok'||t._match==='likely')) radioSaveSong(t) }
+  finally{ if(radioKey===key){ if(t._match==='ok'||t._match==='likely') radioSaveSong(t); radioPushHist(t) } }
 }
 async function startRadio(st){
   stopRadio(true);
   try{if(ytPlayer)ytPlayer.pauseVideo()}catch{}
-  quizMode=false; radioOn=true; radioInfo=st; radioKey='';
+  quizMode=false; radioOn=true; radioInfo=st; radioKey=''; radioRetries=0; radioRemember(st);
   const base={title:st.name,artist:'Live radio',album:'',features:[],albumId:null,artistId:(st.artist&&st.artist.id)||null,duration:0,youtubeId:null,_radio:true,_year:''};
   nowT=base; queue=[base]; qi=0; playing=false; curTime=0; curDur=0;
   updateSb(); gotoNow(); refreshNow(); toast('Connecting to '+st.name+'…');
@@ -3445,7 +3486,13 @@ async function startRadio(st){
       radioHls.loadSource(st.url); radioHls.attachMedia(audio);
       radioHls.on(Hls.Events.MANIFEST_PARSED,()=>{const p=audio.play();if(p&&p.catch)p.catch(()=>toast('Tap play to start the radio'))});
       radioHls.on(Hls.Events.FRAG_PARSING_METADATA,(e,d)=>radioSamples(d&&d.samples));
-      radioHls.on(Hls.Events.ERROR,(e,d)=>{if(d&&d.fatal){toast('Station unavailable');stopRadio()}});
+      radioHls.on(Hls.Events.FRAG_LOADED,()=>{radioRetries=0});
+      radioHls.on(Hls.Events.ERROR,(e,d)=>{                    // hiccup in the stream: try to reconnect before giving up
+        if(!(d&&d.fatal)) return; const hh=radioHls;
+        if(d.type==='mediaError'&&radioRetries<3){radioRetries++;try{hh.recoverMediaError()}catch{}return}
+        if(d.type==='networkError'&&d.details!=='manifestLoadError'&&radioRetries<3){radioRetries++;toast('Reconnecting\u2026');setTimeout(()=>{if(radioHls===hh&&radioOn){try{hh.startLoad()}catch{}}},1500*radioRetries);return}
+        toast('Station unavailable');stopRadio();
+      });
     }else if(audio.canPlayType&&audio.canPlayType('application/vnd.apple.mpegurl')){
       audio.src=st.url; const p=audio.play(); if(p&&p.catch)p.catch(()=>toast('Tap play to start the radio'));
     }else{toast('This browser can\u2019t play HLS radio');stopRadio()}
@@ -3460,11 +3507,20 @@ function stopRadio(keep){
 }
 // ── finding stations ──
 const radioSlug=n=>norm(n).replace(/[^a-z0-9]/g,'');
+// Station sources. To add another provider later, add one entry here (a function from an artist slug to its station URLs).
+const RADIO_PROVIDERS=[
+  {id:'er',name:'Artist Radio',urls:s=>({radio:'https://live.mystreaming.net/er/'+s+'/playlist.m3u8',hits:'https://live.mystreaming.net/er/'+s+'hits/playlist.m3u8'})}
+];
 function radioUrls(a){
-  const nm=ARTIST_ALIAS[a.name]||a.name, slugs=dedupeBy([radioSlug(nm),radioSlug(nm.replace(/^the\s+/i,''))],x=>x).filter(Boolean);
-  const base='https://live.mystreaming.net/er/';
-  return {radio:slugs.map(s=>base+s+'/playlist.m3u8'),hits:slugs.map(s=>base+s+'hits/playlist.m3u8')};
+  const nm=ARTIST_ALIAS[a.name]||a.name, slugs=dedupeBy([radioSlug(nm),radioSlug(nm.replace(/^the\s+/i,''))],x=>x).filter(Boolean), out={radio:[],hits:[]};
+  RADIO_PROVIDERS.forEach(p=>slugs.forEach(s=>{const u=p.urls(s);if(u.radio)out.radio.push(u.radio);if(u.hits)out.hits.push(u.hits)}));
+  return out;
 }
+const radioFavs=()=>jget('ipod_radio_favs',[]), radioRecents=()=>jget('ipod_radio_recent',[]);
+const radioSlimSt=st=>({kind:st.kind,name:st.name,url:st.url,artist:st.artist?{id:st.artist.id,name:st.artist.name}:null});
+const isRadioFav=st=>radioFavs().some(x=>x.url===st.url);
+function toggleRadioFav(st){let f=radioFavs();f=f.some(x=>x.url===st.url)?f.filter(x=>x.url!==st.url):[radioSlimSt(st),...f];jset('ipod_radio_favs',f)}
+function radioRemember(st){jset('ipod_radio_recent',[radioSlimSt(st),...radioRecents().filter(x=>x.url!==st.url)].slice(0,8))}
 async function radioProbe(url){
   const ck='ipod_radio:'+url, c=artGet(ck); if(c!==undefined) return c;
   try{
@@ -3508,18 +3564,29 @@ function artistRadioMenu(a){
   ['radio','hits'].forEach(kind=>{if(!radioDone.has((a.id||a.name)+'|'+kind))radioResolve(a,kind).then(()=>{if(scr()===sc)render()}).catch(()=>{})});
   return sc;
 }
-// Discover → Live Radio: every artist we know, stations appear as they're confirmed
+function radioFindMenu(){
+  const go=a=>push(artistRadioMenu(a));
+  return listScreen('Find a Station',[
+    {label:'Type with Keyboard',sub:'Search any artist',chev:1,onSelect:()=>push({type:'search',title:'Find a Station',pickCb:go})},
+    {label:'Spell with Wheel',sub:'iPod-style text entry',chev:1,onSelect:()=>{const sp=spellScreen();sp.title='Find a Station';sp.pickCb=go;push(sp)}}
+  ],{rowH:'two'});
+}
+// Discover → Live Radio: your favorites + recents first, then every artist we know (stations appear as they're confirmed)
 function radioBrowse(){
   const arts=()=>{
     const lib=libArtists().filter(a=>a.id), cached=Object.entries(jget('ipod_store_ids',{})).map(([name,id])=>({name,id}));
     return dedupeBy([...lib,...STORE_KNOWN,...cached],a=>a.id).filter(a=>!isHiddenArtist(a)).slice(0,24);
   };
+  const saved=(o,sub)=>({label:o.name,sub,art:o.artist?radioArt(o.artist,o.kind):undefined,chev:1,onSelect:()=>startRadio(o)});
   const sc=listScreen('Live Radio',()=>{
-    const out=[]; let pending=0;
+    const out=[{label:'Find a Station…',sub:'Search any artist',chev:1,onSelect:()=>push(radioFindMenu())}], used=new Set();
+    radioFavs().forEach(o=>{used.add(o.url);out.push(saved(o,'\u2605 Favorite'))});
+    radioRecents().filter(o=>!used.has(o.url)).slice(0,5).forEach(o=>{used.add(o.url);out.push(saved(o,'Recently played'))});
+    let pending=0;
     arts().forEach(a=>['radio','hits'].forEach(kind=>{
       const r=radioDone.get(a.id+'|'+kind);
       if(!r){pending++;return}
-      if(r.status==='no') return;
+      if(r.status==='no'||used.has(r.url)) return;
       out.push({label:radioName(a,kind),sub:r.status==='yes'?'Live now':'Live',art:radioArt(a,kind),chev:1,onSelect:()=>startRadio(radioStation(a,kind,r))});
     }));
     if(pending) out.push({label:'Checking '+pending+' stations…',sub:'Not every artist has a station',onSelect:()=>toast('Still checking…')});
@@ -3531,7 +3598,6 @@ function radioBrowse(){
   })();
   return sc;
 }
-
 
 // Skin picker: pick a body color or screen theme from a list with swatches (applies instantly)
 function skinPicker(kind){
