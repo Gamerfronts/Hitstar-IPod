@@ -456,8 +456,8 @@ function artistPhoto(a){
   if(!photoMem.has(a.id)) photoMem.set(a.id,(async()=>{
     const ov=parseArtistOv(a.id); if(ov) return ov.thumb;
     let u=null;
-    try{const fd=await fanart(a.id);const L=(fd.artistthumb||[]).map(i=>i&&i.url).filter(Boolean);u=L[ARTIST_PHOTO_DEFAULT[norm2(a.name)]||0]||L[0]||null}catch{}
-    if(!u){try{const ad=await audiodb(a.id);u=ad.strArtistThumb||null}catch{}}
+    try{const fd=await fanartFor(a);const L=(fd.artistthumb||[]).map(i=>i&&i.url).filter(Boolean);u=L[ARTIST_PHOTO_DEFAULT[norm2(a.name)]||0]||L[0]||null}catch{}
+    if(!u){try{const ad=await audiodbFor(a);u=ad.strArtistThumb||null}catch{}}
     if(!u){try{
       const full=await mb('artist/'+a.id+'?inc=url-rels&fmt=json');
       let did=discogsIdFromRels(full.relations); if(!did) did=await discogsByName(a.name);
@@ -485,6 +485,7 @@ function albumArt(rgId,artistId,releaseId=null,multi=false){
 }
 const tArtMem=new Map();
 function trackArt(t){
+  if(!t._fxChecked){t._fxChecked=true;const fx=artGet('ipod_albfix:'+vkey(t));if(fx&&fx.album)Object.assign(t,fx)}                     // an album you picked by hand
   if(isCompAlbum(t)&&!t._cfix){t._cfix=true;return betterAlbum(t).then(()=>{if(nowT===t)refreshNow();return trackArt(t)}).catch(()=>trackArt(t))}
   ensureLinked(t);
   if(t._meta&&t._mv!==2&&!t._metaDone){t._metaDone=true;return ensureMeta(t).then(()=>trackArt(t)).catch(()=>trackArt(t))}
@@ -530,7 +531,7 @@ const artistLine=t=>dedupeBy([canonName(t.artist),...(t.features||[]).map(f=>can
 /* ═════════ library (shared localStorage keys with the main app) ═════════ */
 const vkey=t=>(t.title||'').toLowerCase().trim()+'::'+(t.artist||'').toLowerCase().trim();
 const sameT=(a,b)=>!!a&&!!b&&vkey(a)===vkey(b);
-const slim=t=>{const o={...t};delete o._art;delete o._force;delete o._counted;delete o._radio;delete o._radioSaved;delete o._cands;delete o._match;delete o._nonSong;delete o._rk;delete o._savedKey;delete o._apple;delete o._baseChips;delete o._tail;delete o._enr;delete o._cfix;delete o._linked;delete o._fromApple;return o};
+const slim=t=>{const o={...t};delete o._art;delete o._force;delete o._counted;delete o._radio;delete o._radioSaved;delete o._cands;delete o._match;delete o._nonSong;delete o._rk;delete o._savedKey;delete o._apple;delete o._baseChips;delete o._tail;delete o._enr;delete o._cfix;delete o._linked;delete o._fromApple;delete o._fxChecked;delete o._cv;return o};
 const getFavs=()=>jget('favorites',[]), getRecent=()=>jget('recent',[]), getPls=()=>jget('playlists',{});
 const isFav=t=>!!t&&getFavs().some(x=>sameT(x,t));
 function toggleFav(t){let f=getFavs();if(f.some(x=>sameT(x,t))){f=f.filter(x=>!sameT(x,t));toast('Removed from Favorites')}else{f.unshift(slim(t));toast('Added to Favorites ♥')}jset('favorites',f)}
@@ -994,6 +995,7 @@ function ctxMenu(){
     {label:'Add to Playlist',chev:1,onSelect:()=>pickPlaylist(t)},
     t.artistId&&{label:'Go to Artist',chev:1,onSelect:()=>{closeCtx();openArtist({id:t.artistId,name:t.artist})}},
     ...(t.features||[]).filter(f=>f.id).slice(0,3).map(f=>({label:'Go to '+f.name,chev:1,onSelect:()=>{closeCtx();openArtist({id:f.id,name:f.name})}})),
+    t.title&&!t._radio&&{label:'Fix Album…',sub:'Choose the right album (Apple Music)',chev:1,onSelect:()=>{closeCtx();push(albumFixScreen(t))}},
     t.albumId&&{label:'Change Album Cover',sub:'Pick another cover (fanart.tv, Apple…)',onSelect:()=>{closeCtx();cycleAlbumCover(t)}},
     t.albumId&&{label:'Go to Album',chev:1,onSelect:()=>{closeCtx();openAlbum({id:t.artistId,name:t.artist},{id:t.albumId,title:t.album||'Album','primary-type':t.albumType})}},
     t.artistId&&{label:'More by '+t.artist,chev:1,onSelect:()=>{closeCtx();openMix('This Is '+t.artist,()=>artistMix({id:t.artistId,name:t.artist},'top'))}},
@@ -1180,6 +1182,7 @@ function settingsMenu(){
     {label:'Startup Sound',value:()=>prefs.startup?'On':'Off',onSelect:tog('startup')},
     {label:'Clock in Title Bar',value:()=>prefs.clock?'On':'Off',onSelect:tog('clock')},
     {label:'Lyrics Auto-Scroll',value:()=>prefs.autoscroll?'On':'Off',onSelect:tog('autoscroll')},
+    {label:'New Year\u2019s List Check',sub:'Verifies albums + years with Apple Music',value:()=>{const s=nyeStats();return nyeRun?s.done+'/'+s.total+'…':(s.done>=s.total?'\u2713 done':s.done+'/'+s.total)},onSelect:()=>{if(RX.cfg.apple){nyeVerifyAll();toast('Checking your New Year\u2019s list with Apple Music…')}else toast('Apple Music Lookup is off');render()}},
     {label:'Apple Music Lookup',sub:'Fixes titles, adds genre + cover fallback',value:()=>prefs.rxApple===false?'Off':'On',onSelect:()=>{prefs.rxApple=(prefs.rxApple===false);RX.cfg.apple=prefs.rxApple!==false;savePrefs();render()}},
     {label:'Explicit Check (Deezer)',sub:'Second opinion for the Explicit tag',value:()=>prefs.rxExplicit===false?'Off':'On',onSelect:()=>{prefs.rxExplicit=(prefs.rxExplicit===false);RX.cfg.explicitCheck=prefs.rxExplicit!==false;savePrefs();render()}},
     {label:'Save Radio Songs',sub:'Keep songs you hear in “Heard on Radio”',value:()=>prefs.radioSave===false?'Off':'On',onSelect:()=>{prefs.radioSave=(prefs.radioSave===false);savePrefs();render()}},
@@ -2039,6 +2042,33 @@ const STORE_KNOWN=[
   {name:'One Direction',id:'1a425bbd-cca4-4b2c-aeb7-71cb176c828a'}];
 const STORE_NAMES=['Taylor Swift','The Weeknd','Beyoncé','Ed Sheeran','Billie Eilish','Kendrick Lamar','Adele','Bruno Mars','Dua Lipa','Post Malone','SZA','Harry Styles','Olivia Rodrigo','Coldplay','Eminem','Lady Gaga','Ariana Grande','Justin Bieber','Usher','Jay-Z','Kanye West','Nicki Minaj','Miley Cyrus','Katy Perry','Shakira','Imagine Dragons','Maroon 5','Doja Cat','Travis Scott','Sabrina Carpenter'];
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+const fanHas=fd=>!!(fd&&((fd.artistthumb&&fd.artistthumb.length)||(fd.artistbackground&&fd.artistbackground.length)||(fd.hdmusiclogo&&fd.hdmusiclogo.length)||(fd.musiclogo&&fd.musiclogo.length)||(fd.musicbanner&&fd.musicbanner.length)));
+// Other MusicBrainz entries for the same artist (including merged names like MILEY): fanart.tv may list the pictures under any of them
+async function altArtistIds(name){
+  const ck='ipod_altids:'+norm2(name), c=artGet(ck); if(c!==undefined) return c;
+  const ids=[];
+  for(const n of mergedNames(ARTIST_ALIAS[name]||name)){
+    const d=await mb('artist/?query='+enc('artist:"'+n+'"')+'&limit=6&fmt=json').catch(()=>null);
+    if(!d) return ids;                                              // network trouble: don't remember
+    (d.artists||[]).filter(x=>norm2(x.name)===norm2(n)).forEach(x=>{if(!ids.includes(x.id))ids.push(x.id)});
+  }
+  artSet(ck,ids); return ids;
+}
+async function fanartFor(a,fresh){
+  let fd=await fanart(a.id,fresh).catch(()=>({}));
+  if(fanHas(fd)||!a.name) return fd;
+  for(const id of await altArtistIds(a.name)){if(id===a.id) continue;const f2=await fanart(id,fresh).catch(()=>({}));if(fanHas(f2)) return f2}
+  return fd;
+}
+async function audiodbByName(name){
+  const n=canonName(ARTIST_ALIAS[name]||name), ck='hz_audiodb_name:'+norm2(n), c=artGet(ck); if(c!==undefined) return c||{};
+  try{const d=await relayJSON('https://www.theaudiodb.com/api/v1/json/'+AUDIODB_KEY+'/search.php?s='+enc(n),d=>d&&d.artists&&d.artists[0]||null);artSet(ck,d||0);return d||{}}catch{return {}}
+}
+async function audiodbFor(a){
+  const x=await audiodb(a.id).catch(()=>null);
+  if(x&&(x.strArtistThumb||x.strArtistFanart||x.strArtistLogo||x.strArtistBanner)) return x;
+  return a.name?await audiodbByName(a.name):{};
+}
 async function resolveArtist(name){
   const m=jget('ipod_store_ids',{}); if(m[name]) return {id:m[name],name};
   const d=await mb('artist/?query='+enc('artist:"'+name+'"')+'&limit=6&fmt=json').catch(()=>null);
@@ -2054,7 +2084,7 @@ function storeBrand(a){
   if(!brandMem.has(a.id)) brandMem.set(a.id,(async()=>{
     const ov=parseArtistOv(a.id), fx=x=>(x||[]).slice(0,3).map(i=>i&&i.url).filter(Boolean);
     let logo=null, fdAll={};
-    const pull=async fresh=>{try{fdAll=await fanart(a.id,fresh)}catch{fdAll={}}};
+    const pull=async fresh=>{try{fdAll=await fanartFor(a,fresh)}catch{fdAll={}}};
     await pull(false);
     logo=fx(fdAll.hdmusiclogo)[0]||fx(fdAll.musiclogo)[0]||fx(fdAll.hdclearlogo)[0]||fx(fdAll.artistlogo)[0]||null;
     const bannerList=()=>[ov&&ov.bg,ov&&fanHostSwap(ov.bg),...fx(fdAll.artistbackground),...fx(fdAll.musicbanner)];
@@ -2063,7 +2093,7 @@ function storeBrand(a){
     if(!banner&&!(ov&&ov.bg)){await pull(true);                                         // nothing worked: the cached fanart data may be out of date
       logo=logo||fx(fdAll.hdmusiclogo)[0]||fx(fdAll.musiclogo)[0]||null;
       banner=await firstLoading(bannerList()); photo=photo||await firstLoading(photoList())}
-    if(!banner||!logo||!photo){try{const ad=await audiodb(a.id);
+    if(!banner||!logo||!photo){try{const ad=await audiodbFor(a);
       banner=banner||await firstLoading([ad.strArtistFanart,ad.strArtistFanart2,ad.strArtistBanner]);logo=logo||ad.strArtistLogo||null;photo=photo||await firstLoading([ad.strArtistThumb])}catch{}}
     if(!banner&&ov&&ov.bg) banner=ov.bg;                                              // last resort: the override as given
     return {banner,logo,photo};
@@ -2247,7 +2277,10 @@ async function storeFill(s){
 /* —— Store artist page —— */
 function openArtist(a){
   const cn=canonName(a.name);
-  if(cn!==a.name){resolveArtist(cn).then(r=>openArtist(r||{...a,name:cn})).catch(()=>openArtist({...a,name:cn}));return}   // MILEY → Miley Cyrus
+  if((cn!==a.name||!a.id)&&!a._res){                                                   // MILEY → Miley Cyrus, and entries known only by name get their id first
+    const go=r=>{const x={...(r||a),name:(r&&r.name)||cn,_res:true};if(!x.id){toast("Couldn't find this artist");return}openArtist(x)};
+    resolveArtist(cn).then(go).catch(()=>go(null));return;
+  }
   const s={type:'store',title:a.name,fi:0,blocks:[
     {key:'hero',kind:'banner',title:a.name,sub:'Artist'},
     {key:'act',kind:'actions',items:[{label:'▶ Play',onSelect:()=>playTop(a)},{label:'⤮ Shuffle',onSelect:()=>playTop(a,true)}]},
@@ -3162,8 +3195,25 @@ function parseNye(){
   });
   return out;
 }
-let _nye=null;
-const nye=()=>_nye||(_nye=parseNye());
+let _nyeRaw=null,_nye=null,_nyeV=-1,nyeVer=0,nyeDupes=[];
+const nyeArtists=t=>new Set([t.artist,...(t.features||[]).map(f=>f.name)].flatMap(n=>String(n).split(/\s*(?:,|&|\band\b)\s*/)).map(x=>nz(canonName(x))).filter(Boolean));
+// The same song listed in more than one year (or twice in a year, e.g. under two credits) is kept once: in the year Apple Music says it was released
+// (until Apple has answered for that song, the earliest year it appears), and the fuller artist credit wins within a year.
+function resolveNye(raw){
+  const entries=[]; Object.keys(raw).sort().forEach(y=>raw[y].forEach(t=>entries.push({t,y:+y,key:nz(RX.parseTitle(t.title).title),art:nyeArtists(t)})));
+  const groups=[]; entries.forEach(e=>{const g=groups.find(g=>g[0].key===e.key&&g.some(x=>[...e.art].some(a=>x.art.has(a))));g?g.push(e):groups.push([e])});
+  const drop=new Set(); nyeDupes=[];
+  groups.filter(g=>g.length>1).forEach(g=>{
+    const yrs=g.map(e=>{const f=artGet('ipod_curfix:'+vkey(e.t));return f&&f.year?+f.year:0}).filter(Boolean), target=yrs.length?Math.min(...yrs):null;
+    const order=[...g].sort((a,b)=>(target?Math.abs(a.y-target)-Math.abs(b.y-target):a.y-b.y)||(b.art.size-a.art.size)||(entries.indexOf(a)-entries.indexOf(b)));
+    order.slice(1).forEach(e=>drop.add(e));
+    nyeDupes.push({title:g[0].t.title,artist:order[0].t.artist,kept:order[0].y,removed:order.slice(1).map(e=>e.y+(e.t.artist!==order[0].t.artist?' ('+e.t.artist+')':'')),byApple:!!target});
+  });
+  const out={}; Object.keys(raw).sort().forEach(y=>{out[y]=raw[y].filter(t=>!drop.has(entries.find(e=>e.t===t)))});
+  return out;
+}
+const nyeRaw=()=>_nyeRaw||(_nyeRaw=parseNye());
+const nye=()=>{if(!_nye||_nyeV!==nyeVer){_nye=resolveNye(nyeRaw());_nyeV=nyeVer}return _nye};
 const nyeYears=()=>Object.keys(nye()).sort();
 const nyeAll=()=>nyeYears().flatMap(y=>nye()[y]);
 const HH_ARTISTS=['drake','eminem','b.o.b','wiz khalifa','chris brown','usher','ne-yo','nicki minaj','snoop dogg','macklemore','pharrell','robin thicke','fetty wap','cardi b','kendrick lamar','post malone','lil nas x','beyoncé','rihanna','the weeknd','iggy azalea','ceelo','khalid','dj khaled','bazzi'];
@@ -3229,6 +3279,7 @@ const metaMem=new Map();
 function ensureMeta(t){
   if(!t._meta||t._mv===2) return Promise.resolve(t);
   const k=vkey(t);
+  const fx=artGet('ipod_curfix:'+k); if(fx&&fx.changed&&fx.album){t._albumWas=t._albumWas||t.album;t.album=fx.album;if(fx.type)t.albumType=fx.type}      // an album fixed earlier (Apple Music, or by you)
   if(metaMem.has(k)) return metaMem.get(k).then(m=>Object.assign(t,m));
   const p=(async()=>{
     const ck='ipod_meta2:'+k, c=artGet(ck); if(c!==undefined) return c;
@@ -3383,7 +3434,7 @@ function radioSamples(samples){
    typo-tolerant matching, Apple Music (iTunes Search) scoring, and a Deezer explicit-lyrics second opinion.
    MusicBrainz stays the main source (see radioLookup); this toolkit feeds it and fills in what it can't. */
 const RX=(()=>{
-  const cfg={apple:true,explicitCheck:true,itGap:3000,dzGap:250,jsonpTimeout:9000,appleWait:4000,bgLink:true};
+  const cfg={apple:true,explicitCheck:true,itGap:3000,dzGap:250,jsonpTimeout:9000,appleWait:4000,bgLink:true,nyeGap:50};
   const clean=v=>String(v==null?'':v).replace(/[\u0000-\u001f]/g,' ').replace(/\s+/g,' ').trim();
   const normalizeText=v=>String(v||'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/&/g,' and ').replace(/['’‘`´]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
   const uniq=l=>[...new Set(l.filter(Boolean))];
@@ -3601,13 +3652,24 @@ const RX=(()=>{
     const sameTitle=cn===wn, truncated=wn.length>=4&&cn.length>wn.length&&cn.startsWith(wn), sameArtist=normalizeText(best.artistName)===normalizeText(want.main);
     const fuzzyTitle=!sameTitle&&!truncated&&dice(titleCore(pb.title),titleCore(want.title))>=.85;
     const verdict=await judgeExplicit(want,best,pb.title,results);
+    const wantT=titleCore(want.title), wantMain=normalizeText(want.main);
+    const sameR=r=>{const by=normalizeText(r.artistName);return titleCore(parseTitle(r.trackName).title)===wantT&&(by===wantMain||by.includes(wantMain)||wantMain.includes(by))};
+    const albs=[], seenA=new Set();
+    results.filter(sameR).forEach(r=>{                                   // every release of this song: albums, singles, compilations
+      const rc=clean(r.collectionName); if(!rc) return;
+      const type=/\s-\sSingle$/i.test(rc)?'Single':/\s-\sEP$/i.test(rc)?'EP':'Album', name=stripEdition(rc.replace(/\s+-\s+(Single|EP)$/i,'')), k=normalizeText(name)+'|'+type; if(seenA.has(k)) return; seenA.add(k);
+      albs.push({name,type,year:r.releaseDate?String(r.releaseDate).slice(0,4):'',artwork:(r.artworkUrl100||'').replace(/\/\d+x\d+bb(-\d+)?\.(jpg|png|webp)$/i,'/600x600bb.jpg'),comp:COMP_RE.test(rc)});
+    });
+    const rank=a=>a.type==='Album'?0:a.type==='EP'?1:2;
+    albs.sort((a,b)=>(a.comp-b.comp)||(rank(a)-rank(b))||String(a.year||'9999').localeCompare(String(b.year||'9999')));
+    const firstYear=albs.filter(a=>!a.comp&&a.year).map(a=>a.year).sort()[0]||'';
     return {
       album:stripEdition(coll.replace(/\s+-\s+(Single|EP)$/i,'')), year:best.releaseDate?String(best.releaseDate).slice(0,4):'',
       artwork:(best.artworkUrl100||'').replace(/\/\d+x\d+bb(-\d+)?\.(jpg|png|webp)$/i,'/600x600bb.jpg'),
       explicit:verdict.explicit, explicitNote:verdict.note, appleUrl:best.trackViewUrl||'', genre:best.primaryGenreName||'',
       durationMs:durationTrusted?Number(best.trackTimeMillis)||0:0, releaseType,
       fixTitle:corrected||sameTitle||truncated||fuzzyTitle?pb.title:'', fixArtist:corrected||sameArtist?clean(best.artistName):'',
-      corrected:corrected||truncated||fuzzyTitle, strong:!corrected, source:'Apple Music'
+      corrected:corrected||truncated||fuzzyTitle, strong:!corrected, albums:albs, firstYear, source:'Apple Music'
     };
   }
   // ── station habits: does this station play clean edits? ──
@@ -3631,6 +3693,7 @@ const RX=(()=>{
     return sortChips(chips);
   }
   const stripEdition=s=>String(s||'').replace(/\s*[\(\[](?:deluxe|expanded|special|bonus|anniversary|platinum|super deluxe|collector'?s|international|tour|target|japan|yearbook|standard)[^)\]]*[\)\]]\s*$/i,'').trim();
+  const COMP_RE=/\b(greatest hits|best of|essentials?|now that|top hits|workout|tribute|karaoke|\d{4} hits|hits \d{4}|number ones|club hits|summer hits|party hits|various artists)\b/i;
   const cacheKey=want=>normalizeText(want.main)+'|'+normalizeText(want.title)+'|'+want.chips.map(c=>c.kind).sort().join(',');
   return {cfg,clean,normalizeText,uniq,tokenOverlap,parseArtistCredit,parseTitle,classifyTag,sortChips,chipSuffix,sanitizeTrack,isStationBreak,
     titleCore,dice,stripEdition,jsonp,apiJson,searchItunes,scoreItunes,scoreItunesLoose,pickItunes,deezerExplicit,lookupApple,learnStyle,prefersClean,mergeChips,cacheKey};
@@ -3832,8 +3895,8 @@ const ARTIST_PHOTO_DEFAULT={arianagrande:1};                    // Ariana Grande
 const fanList=(o,key)=>((o&&o[key])||[]).map(i=>i&&i.url).filter(Boolean);
 const uniqUrls=l=>{const s=new Set();return l.filter(u=>u&&!s.has(u)&&s.add(u))};
 async function photoChoices(a){
-  const out=[]; try{const fd=await fanart(a.id);out.push(...fanList(fd,'artistthumb'),...fanList(fd,'artistbackground'))}catch{}
-  try{const ad=await audiodb(a.id);if(ad&&ad.strArtistThumb)out.push(ad.strArtistThumb)}catch{}
+  const out=[]; try{const fd=await fanartFor(a);out.push(...fanList(fd,'artistthumb'),...fanList(fd,'artistbackground'))}catch{}
+  try{const ad=await audiodbFor(a);if(ad&&ad.strArtistThumb)out.push(ad.strArtistThumb)}catch{}
   return uniqUrls(out);
 }
 async function cyclePhoto(a){
@@ -3870,11 +3933,11 @@ async function cycleAlbumCover(t){
   npArtFor=null; refreshNow(); const s=scr(); if(s&&(s.type==='list'||s.type==='flow')) render(); toast(msg||'No other cover');
 }
 // ───────── every playlist: real album, real cover, linked artist (MusicBrainz first, Apple Music verifies) ─────────
+const appleWant=t=>{const bt=RX.parseTitle(t.title);return {title:bt.title,main:mainArtistOf(t.artist)||t.artist,display:artistLine(t),album:'',chips:bt.chips,tail:'',preferClean:false}};
+async function appleRaw(t){return (RX.cfg.apple&&t&&t.title&&t.artist)?radioApple(appleWant(t),'').catch(()=>null):null}     // null = couldn't ask (network); {found:false} = Apple doesn't have it
 async function appleFor(t){
-  if(!RX.cfg.apple||!t||!t.title||!t.artist) return null;
-  const bt=RX.parseTitle(t.title), want={title:bt.title,main:mainArtistOf(t.artist)||t.artist,display:artistLine(t),album:t._meta?(t.album||''):'',chips:bt.chips,tail:'',preferClean:false};
-  const it=await radioApple(want,'').catch(()=>null);
-  if(!it||!it.found||!it.fixTitle||titleSim(it.fixTitle,bt.title)<.8) return null;        // only trust Apple when it found the same song
+  const it=await appleRaw(t);
+  if(!it||!it.found||!it.fixTitle||titleSim(it.fixTitle,RX.parseTitle(t.title).title)<.8) return null;        // only trust Apple when it found the same song
   return it;
 }
 // MusicBrainz put it on a single/EP/odd release but Apple knows the album version → use that album (a real studio album MusicBrainz chose is kept)
@@ -3892,7 +3955,7 @@ async function ensureLinked(t){
   if(!t||t._radio||t._linked) return t;
   t._linked=true;
   try{
-    if(t._meta&&t._mv!==2) await ensureMeta(t).catch(()=>null);
+    if(t._meta){await curatedVerify(t).catch(()=>null);if(t._mv!==2) await ensureMeta(t).catch(()=>null)}
     if(isCompAlbum(t)&&!t._cfix){t._cfix=true;await betterAlbum(t).catch(()=>null)}
     if(!t.artistId){const a=await resolveArtist(ARTIST_ALIAS[t.artist]||t.artist).catch(()=>null);if(a&&a.id)t.artistId=a.id}
     await resolveFeatureIds(t);
@@ -3912,9 +3975,10 @@ async function ensureLinked(t){
 // Opening any song list quietly links its songs (album + cover + artist), one at a time; results are remembered
 async function linkTracksBg(screen,get){
   if(!RX.cfg.bgLink) return;
+  try{if((get()||[]).some(t=>t._meta&&!t._fromApple)) nyeVerifyAll()}catch{}                     // opening a New Year's / party list: check the whole list with Apple Music in the background
   let n=0;
   for(const t of (get()||[])){
-    if(n>=40||!stack.includes(screen)) break;
+    if(n>=60||!stack.includes(screen)) break;
     if(t._linked||t._radio) continue; n++;
     await ensureLinked(t);
     const s=scr(); if(s===screen&&s._items){const it=s._items[s.sel];if(it&&it.track===t&&typeof updatePreview==='function'){try{updatePreview()}catch{}}}
@@ -3929,11 +3993,76 @@ function appleToTrack(r){
     _year:r.releaseDate?String(r.releaseDate).slice(0,4):'',genre:r.primaryGenreName||'',_chips:chips,_explicit:chips.some(c=>c.kind==='explicit'),
     albumArt:(r.artworkUrl100||'').replace(/\/\d+x\d+bb(-\d+)?\.(jpg|png|webp)$/i,'/600x600bb.jpg')||null,_fromApple:true};
 }
+
+// ───────── your lists vs Apple Music: keep the album you wrote when Apple agrees, fix it when it's wrong ─────────
+const artDel=k=>{try{localStorage.removeItem(k)}catch{}};
+function decideCurated(t,it){
+  const mine=String(t.album||'').trim(), generic=GENERIC_ALBUM.test(mine), all=it.albums||[], good=all.filter(a=>!a.comp);
+  const base={year:it.firstYear||it.year||'',genre:it.genre||''};
+  if(!generic){const hit=all.find(a=>albSim(a.name,mine)>=.85);if(hit) return {...base,changed:false,album:mine,type:hit.type}}   // Apple lists the song on the album you wrote: correct
+  const best=good.find(a=>a.type==='Album')||good.find(a=>a.type==='EP')||good[0]||(it.album&&!COMP_NAME.test(it.album)?{name:it.album,type:it.releaseType||'Album'}:null);
+  if(!best||(!generic&&!it.strong)) return {...base,changed:false,album:mine};                                                 // not sure it's the same song: leave what you wrote
+  return {...base,changed:true,album:best.name,type:best.type,from:mine};
+}
+function applyCurated(t,res){
+  if(!res) return;
+  if(res.year) t._year=res.year; if(res.genre&&!t.genre) t.genre=res.genre;
+  if(res.changed&&res.album&&res.album!==t.album){
+    t._albumWas=t._albumWas||t.album; t.album=res.album; if(res.type) t.albumType=res.type;
+    t.albumId=null; t.albumArt=null; t._mv=undefined; t._metaDone=false; metaMem.delete(vkey(t)); artDel('ipod_meta2:'+vkey(t));      // relink to the corrected album
+  }
+}
+async function curatedVerify(t){
+  if(!RX.cfg.apple||!t._meta||t._fromApple||t._cv) return;
+  t._cv=true;
+  const k=vkey(t), ck='ipod_curfix:'+k; let res=artGet(ck);
+  if(res===undefined){
+    const raw=await appleRaw(t); if(raw===null){t._cv=false;return}                      // couldn't reach Apple: try again later
+    const it=(raw.found&&raw.fixTitle&&titleSim(raw.fixTitle,RX.parseTitle(t.title).title)>=.8)?raw:null;
+    res=it?decideCurated(t,it):0; artSet(ck,res); if(res&&res.year) nyeVer++;
+  }
+  if(res){applyCurated(t,res);if(res.changed&&t._mv!==2) await ensureMeta(t).catch(()=>null)}
+}
+let nyeRun=null;
+function nyeStats(){const all=Object.values(nyeRaw()).flat();return {done:all.filter(t=>artGet('ipod_curfix:'+vkey(t))!==undefined).length,total:all.length}}
+async function nyeVerifyAll(){
+  if(nyeRun||!RX.cfg.apple) return nyeRun;
+  nyeRun=(async()=>{
+    for(const t of Object.values(nyeRaw()).flat()){
+      if(artGet('ipod_curfix:'+vkey(t))!==undefined) continue;
+      while(appleBusy.n>0) await sleep(800);
+      t._cv=false; await curatedVerify(t).catch(()=>null); await sleep(RX.cfg.nyeGap);
+    }
+  })().finally(()=>{nyeRun=null});
+  return nyeRun;
+}
+// "Fix Album…": pick the right album from what Apple Music lists for this song (remembered)
+async function applyAlbumChoice(t,a){
+  const k=vkey(t);
+  t._albumWas=t._albumWas||t.album; t.album=a.name; t.albumType=a.type||'Album'; if(a.year) t._year=a.year; t.albumId=null; t.albumArt=a.artwork||null;
+  t._mv=undefined; t._metaDone=false; metaMem.delete(k); artDel('ipod_meta2:'+k);
+  artSet('ipod_curfix:'+k,{changed:true,album:a.name,type:a.type||'Album',year:a.year||'',genre:t.genre||'',manual:true}); nyeVer++;
+  const rg=await findRGByName(a.name,t.artist).catch(()=>null);
+  if(rg){t.albumId=rg.id;t.albumType=rg.type||t.albumType;t.albumArt='https://coverartarchive.org/release-group/'+rg.id+'/front'}
+  artSet('ipod_albfix:'+k,{albumId:t.albumId,album:t.album,albumType:t.albumType,albumArt:t.albumArt,_year:t._year||''});
+  npArtFor=null; refreshNow(); toast('Album: '+a.name);
+}
+function albumFixScreen(t){
+  let rows=null;
+  const sc=listScreen('Pick the right album',()=>rows||[{label:'Looking up albums…',sub:'Apple Music',onSelect:()=>{}}],{rowH:'two',preview:true});
+  (async()=>{
+    const raw=await appleRaw(t), list=(raw&&raw.found&&raw.albums)||[];
+    rows=list.length?[...list.map(a=>({label:a.name,sub:a.type+(a.year?' · '+a.year:'')+(a.comp?' · compilation':'')+(albSim(a.name,t.album||'')>=.85?' · current':''),art:()=>Promise.resolve(a.artwork||null),onSelect:()=>{applyAlbumChoice(t,a);back()}})),{label:'Keep "'+(t.album||'current')+'"',sub:'No change',onSelect:()=>back()}]
+      :[{label:raw===null?'Couldn\u2019t reach Apple Music':'No albums found',sub:'Try again later',onSelect:()=>back()}];
+    if(scr()===sc) render();
+  })();
+  return sc;
+}
 const vrank=v=>v==='ok'?2:v==='likely'?1:0;
 const radioWant=t=>({title:t.title,main:t.artist,display:(t.features&&t.features.length)?t.artist+' feat. '+t.features.map(f=>f.name).join(', '):t.artist,album:t.album||'',chips:t._baseChips||[],tail:t._tail||'',preferClean:RX.prefersClean(radioInfo&&radioInfo.url)});
 async function radioApple(want,key){
   if(!RX.cfg.apple||!want.main) return null;
-  const ck='ipod_rxit:'+RX.cacheKey(want), c=artGet(ck);
+  const ck='ipod_rxit2:'+RX.cacheKey(want), c=artGet(ck);
   if(c&&(c.found||Date.now()-c.t<3600000)) return c;
   let r=null; try{r=await RX.lookupApple(want)}catch{return null}                      // network trouble: don't cache
   const e=Object.assign({},r||{},{found:!!r,t:Date.now()}); artSet(ck,e); return e;
