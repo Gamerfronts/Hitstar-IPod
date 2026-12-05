@@ -996,6 +996,7 @@ function ctxMenu(){
     t.artistId&&{label:'Go to Artist',chev:1,onSelect:()=>{closeCtx();openArtist({id:t.artistId,name:t.artist})}},
     ...(t.features||[]).filter(f=>f.id).slice(0,3).map(f=>({label:'Go to '+f.name,chev:1,onSelect:()=>{closeCtx();openArtist({id:f.id,name:f.name})}})),
     t.title&&!t._radio&&{label:'Fix Album…',sub:'Choose the right album (Apple Music)',chev:1,onSelect:()=>{closeCtx();push(albumFixScreen(t))}},
+    t.title&&!t._radio&&{label:'Cover from Apple Music…',sub:'Any country (Japan, Taiwan…)',chev:1,onSelect:()=>{closeCtx();push(regionalScreen(t,'cover'))}},
     t.albumId&&{label:'Change Album Cover',sub:'Pick another cover (fanart.tv, Apple…)',onSelect:()=>{closeCtx();cycleAlbumCover(t)}},
     t.albumId&&{label:'Go to Album',chev:1,onSelect:()=>{closeCtx();openAlbum({id:t.artistId,name:t.artist},{id:t.albumId,title:t.album||'Album','primary-type':t.albumType})}},
     t.artistId&&{label:'More by '+t.artist,chev:1,onSelect:()=>{closeCtx();openMix('This Is '+t.artist,()=>artistMix({id:t.artistId,name:t.artist},'top'))}},
@@ -1183,6 +1184,7 @@ function settingsMenu(){
     {label:'Clock in Title Bar',value:()=>prefs.clock?'On':'Off',onSelect:tog('clock')},
     {label:'Lyrics Auto-Scroll',value:()=>prefs.autoscroll?'On':'Off',onSelect:tog('autoscroll')},
     {label:'New Year\u2019s List Check',sub:'Verifies albums + years with Apple Music',value:()=>{const s=nyeStats();return nyeRun?s.done+'/'+s.total+'…':(s.done>=s.total?'\u2713 done':s.done+'/'+s.total)},onSelect:()=>{if(RX.cfg.apple){nyeVerifyAll();toast('Checking your New Year\u2019s list with Apple Music…')}else toast('Apple Music Lookup is off');render()}},
+    {label:'Apple Music Region',sub:'For Fix Album and covers',value:()=>(prefs.rxRegion||'us').toUpperCase(),chev:1,onSelect:()=>push(regionPicker(prefs.rxRegion||'us',cc=>{prefs.rxRegion=cc;savePrefs();back();render()}))},
     {label:'Apple Music Lookup',sub:'Fixes titles, adds genre + cover fallback',value:()=>prefs.rxApple===false?'Off':'On',onSelect:()=>{prefs.rxApple=(prefs.rxApple===false);RX.cfg.apple=prefs.rxApple!==false;savePrefs();render()}},
     {label:'Explicit Check (Deezer)',sub:'Second opinion for the Explicit tag',value:()=>prefs.rxExplicit===false?'Off':'On',onSelect:()=>{prefs.rxExplicit=(prefs.rxExplicit===false);RX.cfg.explicitCheck=prefs.rxExplicit!==false;savePrefs();render()}},
     {label:'Save Radio Songs',sub:'Keep songs you hear in “Heard on Radio”',value:()=>prefs.radioSave===false?'Off':'On',onSelect:()=>{prefs.radioSave=(prefs.radioSave===false);savePrefs();render()}},
@@ -2843,7 +2845,7 @@ Rihanna - Only Girl (In the World) | Album: Loud
 Rihanna ft. Drake - What's My Name? | Album: Loud
 Taio Cruz - Dynamite | Album: Rokstarr
 Black Eyed Peas - The Time (Dirty Bit) | Album: The Beginning
-Black Eyed Peas - Imma Be | Album: The E•N•D
+Black Eyed Peas - Imma Be | Album: The E.N.D.
 The Wanted - All Time Low | Album: The Wanted
 Usher ft. will.i.am - OMG | Album: Raymond v. Raymond
 Usher ft. Pitbull - DJ Got Us Fallin' in Love | Album: Raymond v. Raymond
@@ -3560,8 +3562,9 @@ const RX=(()=>{
     try{const r=await fetchTO(url,9000);if(r&&r.ok)return await r.json()}catch{}
     return jsonp(url);
   }
-  async function searchItunes(term,limit){
-    const url='https://itunes.apple.com/search?'+new URLSearchParams({term,media:'music',entity:'song',limit:String(limit)});
+  async function searchItunes(term,limit,country){
+    const p={term,media:'music',entity:'song',limit:String(limit)}; if(country&&String(country).toLowerCase()!=='us') p.country=String(country).toUpperCase();     // another country's Apple Music storefront
+    const url='https://itunes.apple.com/search?'+new URLSearchParams(p);
     const data=await itQ(()=>apiJson(url));
     return ((data&&data.results)||[]).filter(x=>x.trackName);
   }
@@ -3694,9 +3697,23 @@ const RX=(()=>{
   }
   const stripEdition=s=>String(s||'').replace(/\s*[\(\[](?:deluxe|expanded|special|bonus|anniversary|platinum|super deluxe|collector'?s|international|tour|target|japan|yearbook|standard)[^)\]]*[\)\]]\s*$/i,'').trim();
   const COMP_RE=/\b(greatest hits|best of|essentials?|now that|top hits|workout|tribute|karaoke|\d{4} hits|hits \d{4}|number ones|club hits|summer hits|party hits|various artists)\b/i;
+  // Every release of a song in one storefront, with edition names kept ("Take Me Home (Japan Deluxe Edition)") and larger cover art
+  function releasesOf(results,want,country){
+    const wantT=titleCore(want.title), wantMain=normalizeText(want.main), out=[], seen=new Set();
+    (results||[]).forEach(r=>{
+      const by=normalizeText(r.artistName); if(!(titleCore(parseTitle(r.trackName).title)===wantT&&(by===wantMain||by.includes(wantMain)||wantMain.includes(by)))) return;
+      const rc=clean(r.collectionName); if(!rc) return;
+      const type=/\s-\sSingle$/i.test(rc)?'Single':/\s-\sEP$/i.test(rc)?'EP':'Album', full=rc.replace(/\s+-\s+(Single|EP)$/i,''), k=normalizeText(full)+'|'+type; if(seen.has(k)) return; seen.add(k);
+      const a100=r.artworkUrl100||'';
+      out.push({name:stripEdition(full),full,type,year:r.releaseDate?String(r.releaseDate).slice(0,4):'',country:String(country||'us').toLowerCase(),comp:COMP_RE.test(rc),
+        artwork:a100.replace(/\/\d+x\d+bb(-\d+)?\.(jpg|png|webp)$/i,'/600x600bb.jpg'),art1000:a100.replace(/\/\d+x\d+bb(-\d+)?\.(jpg|png|webp)$/i,'/1000x1000bb.jpg')});
+    });
+    const rank=a=>a.type==='Album'?0:a.type==='EP'?1:2;
+    return out.sort((a,b)=>(a.comp-b.comp)||(rank(a)-rank(b))||String(a.year||'9999').localeCompare(String(b.year||'9999')));
+  }
   const cacheKey=want=>normalizeText(want.main)+'|'+normalizeText(want.title)+'|'+want.chips.map(c=>c.kind).sort().join(',');
   return {cfg,clean,normalizeText,uniq,tokenOverlap,parseArtistCredit,parseTitle,classifyTag,sortChips,chipSuffix,sanitizeTrack,isStationBreak,
-    titleCore,dice,stripEdition,jsonp,apiJson,searchItunes,scoreItunes,scoreItunesLoose,pickItunes,deezerExplicit,lookupApple,learnStyle,prefersClean,mergeChips,cacheKey};
+    titleCore,dice,stripEdition,releasesOf,jsonp,apiJson,searchItunes,scoreItunes,scoreItunesLoose,pickItunes,deezerExplicit,lookupApple,learnStyle,prefersClean,mergeChips,cacheKey};
 })();
 RX.cfg.apple=prefs.rxApple!==false; RX.cfg.explicitCheck=prefs.rxExplicit!==false;
 
@@ -4039,23 +4056,67 @@ async function nyeVerifyAll(){
 // "Fix Album…": pick the right album from what Apple Music lists for this song (remembered)
 async function applyAlbumChoice(t,a){
   const k=vkey(t);
-  t._albumWas=t._albumWas||t.album; t.album=a.name; t.albumType=a.type||'Album'; if(a.year) t._year=a.year; t.albumId=null; t.albumArt=a.artwork||null;
+  t._albumWas=t._albumWas||t.album; t.album=a.full||a.name; t.albumType=a.type||'Album'; if(a.year) t._year=a.year; t.albumId=null; t.albumArt=a.art1000||a.artwork||null;
   t._mv=undefined; t._metaDone=false; metaMem.delete(k); artDel('ipod_meta2:'+k);
-  artSet('ipod_curfix:'+k,{changed:true,album:a.name,type:a.type||'Album',year:a.year||'',genre:t.genre||'',manual:true}); nyeVer++;
+  artSet('ipod_curfix:'+k,{changed:true,album:a.full||a.name,type:a.type||'Album',year:a.year||'',genre:t.genre||'',manual:true}); nyeVer++;
   const rg=await findRGByName(a.name,t.artist).catch(()=>null);
-  if(rg){t.albumId=rg.id;t.albumType=rg.type||t.albumType;t.albumArt='https://coverartarchive.org/release-group/'+rg.id+'/front'}
+  if(rg){
+    t.albumId=rg.id;t.albumType=rg.type||t.albumType;t.albumArt='https://coverartarchive.org/release-group/'+rg.id+'/front';
+    if(a.country&&a.country!=='us'&&(a.art1000||a.artwork)){try{localStorage.setItem('hz_art_override:'+rg.id,a.art1000||a.artwork)}catch{}}      // an edition from another country: use its cover
+  }
   artSet('ipod_albfix:'+k,{albumId:t.albumId,album:t.album,albumType:t.albumType,albumArt:t.albumArt,_year:t._year||''});
-  npArtFor=null; refreshNow(); toast('Album: '+a.name);
+  npArtFor=null; refreshNow(); toast('Album: '+t.album);
 }
-function albumFixScreen(t){
-  let rows=null;
-  const sc=listScreen('Pick the right album',()=>rows||[{label:'Looking up albums…',sub:'Apple Music',onSelect:()=>{}}],{rowH:'two',preview:true});
+function albumFixScreen(t){return regionalScreen(t,'album')}
+
+// ───────── other countries' Apple Music: deluxe / special / Japan editions and their cover art ─────────
+const RX_REGIONS=[['us','United States'],['jp','Japan'],['tw','Taiwan'],['kr','South Korea'],['hk','Hong Kong'],['cn','China'],['gb','United Kingdom'],['ca','Canada'],['au','Australia'],['de','Germany'],['fr','France'],['it','Italy'],['es','Spain'],['br','Brazil'],['mx','Mexico'],['se','Sweden'],['nl','Netherlands'],['in','India'],['sg','Singapore'],['th','Thailand'],['ph','Philippines'],['id','Indonesia'],['my','Malaysia'],['vn','Vietnam'],['nz','New Zealand'],['ie','Ireland'],['ru','Russia'],['tr','Turkey'],['za','South Africa'],['ae','United Arab Emirates']];
+const RX_TRY_ALL=['us','jp','tw','kr','hk','gb','de','fr','ca','au','br','mx'];
+const regionName=cc=>(RX_REGIONS.find(r=>r[0]===String(cc).toLowerCase())||[cc,String(cc).toUpperCase()])[1];
+async function appleRegionAlbums(t,cc){
+  const want=appleWant(t), ck='ipod_rxrg:'+cc+':'+RX.cacheKey(want), c=artGet(ck);
+  if(c&&((c.list&&c.list.length)||Date.now()-c.t<3600000)) return c.list;
+  let res=await RX.searchItunes(RX.clean(want.main+' '+want.title),25,cc), list=RX.releasesOf(res,want,cc);
+  if(!list.length&&want.main){res=res.concat(await RX.searchItunes(want.main,50,cc));list=RX.releasesOf(res,want,cc)}
+  artSet(ck,{t:Date.now(),list}); return list;
+}
+function regionPicker(cur,onPick){
+  return listScreen('Apple Music region',()=>RX_REGIONS.map(([cc,name])=>({label:name,sub:cc.toUpperCase()+(cc===cur?' · \u2713 Selected':''),onSelect:()=>onPick(cc)})),{rowH:'two'});
+}
+async function applyCoverChoice(t,a){
+  const url=a.art1000||a.artwork; if(!url){toast('No cover');return}
+  if(t.albumId){
+    localStorage.setItem('hz_art_override:'+t.albumId,url);
+    [...albumMem.keys()].forEach(k=>{if(k.startsWith(t.albumId+'|'))albumMem.delete(k)}); tArtMem.delete(t.albumId);
+  }else{t.albumArt=url;tArtMem.clear()}
+  npArtFor=null; refreshNow(); const s=scr(); if(s&&(s.type==='list'||s.type==='flow')) render();
+  toast('Cover: '+a.full+' ('+a.country.toUpperCase()+')');
+}
+// mode 'album' = fix which album the song is on; mode 'cover' = only swap the cover picture
+function regionalScreen(t,mode,cc0){
+  const cc=cc0||prefs.rxRegion||'us', st={rows:[],loading:true,note:'',all:false};
+  const rowOf=a=>({label:a.full,sub:a.type+(a.year?' · '+a.year:'')+' · '+a.country.toUpperCase()+(a.comp?' · compilation':'')+(mode==='album'&&albSim(a.name,t.album||'')>=.85?' · current':''),
+    art:()=>Promise.resolve(a.artwork||null),onSelect:()=>{(mode==='cover'?applyCoverChoice:applyAlbumChoice)(t,a);back()}});
+  const sc=listScreen(mode==='cover'?'Pick the right cover':'Pick the right album',()=>{
+    const head=[{label:'Apple Music region',sub:regionName(cc)+' \u2014 tap to change',value:()=>cc.toUpperCase(),chev:1,onSelect:()=>push(regionPicker(cc,pick=>{prefs.rxRegion=pick;savePrefs();back();back();push(regionalScreen(t,mode,pick))}))},
+      {label:'Try every region',sub:'Japan, Taiwan, Korea, UK, Germany\u2026',onSelect:()=>loadAll()}];
+    const body=st.rows.length?st.rows:[{label:st.loading?'Looking up\u2026':'Nothing found',sub:st.note||regionName(cc),onSelect:()=>{}}];
+    return [...head,...body,...(mode==='album'?[{label:'Keep "'+(t.album||'current')+'"',sub:'No change',onSelect:()=>back()}]:[])];
+  },{rowH:'two',preview:true});
+  const alive=()=>stack.includes(sc), redraw=()=>{if(scr()===sc) render()};
   (async()=>{
-    const raw=await appleRaw(t), list=(raw&&raw.found&&raw.albums)||[];
-    rows=list.length?[...list.map(a=>({label:a.name,sub:a.type+(a.year?' · '+a.year:'')+(a.comp?' · compilation':'')+(albSim(a.name,t.album||'')>=.85?' · current':''),art:()=>Promise.resolve(a.artwork||null),onSelect:()=>{applyAlbumChoice(t,a);back()}})),{label:'Keep "'+(t.album||'current')+'"',sub:'No change',onSelect:()=>back()}]
-      :[{label:raw===null?'Couldn\u2019t reach Apple Music':'No albums found',sub:'Try again later',onSelect:()=>back()}];
-    if(scr()===sc) render();
+    try{const list=await appleRegionAlbums(t,cc);st.rows=list.map(rowOf);st.note=list.length?'':'Apple Music '+regionName(cc)+' has nothing for this song'}catch{st.note='Couldn\u2019t reach Apple Music'}
+    st.loading=false; redraw();
   })();
+  async function loadAll(){
+    if(st.all) return; st.all=true; st.rows=[]; const seen=new Set();
+    for(let i=0;i<RX_TRY_ALL.length&&alive();i++){
+      const c=RX_TRY_ALL[i]; st.loading=true; st.note='Searching '+regionName(c)+'\u2026 ('+(i+1)+'/'+RX_TRY_ALL.length+')'; redraw();
+      try{(await appleRegionAlbums(t,c)).forEach(a=>{const k=a.full+'|'+a.country;if(!seen.has(k)){seen.add(k);st.rows.push(rowOf(a))}})}catch{}
+      redraw();
+    }
+    st.loading=false; st.note=st.rows.length?'':'No other regions have it'; redraw();
+  }
   return sc;
 }
 const vrank=v=>v==='ok'?2:v==='likely'?1:0;
