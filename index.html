@@ -852,7 +852,7 @@ function updateFlow(){
   const it=items[c]; $('#cf-t').textContent=it?it.label:''; $('#cf-a').textContent=it?(it.sub||''):'';
 }
 function renderSearch(s,vp){
-  vp.innerHTML='<div class="sr"><div class="sr-l">Search Music</div><input id="q" type="search" placeholder="Artist, song or album" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="sr-h">Type, then press Enter or the center button</div></div>';
+  vp.innerHTML='<div class="sr"><div class="sr-l">'+esc(s.label||'Search Music')+'</div><input id="q" type="search" placeholder="'+esc(s.ph||'Artist, song or album')+'" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="sr-h">Type, then press Enter or the center button</div></div>';
   const q=$('#q'); q.value=s.q||''; q.oninput=()=>{s.q=q.value};
   setTimeout(()=>{try{q.focus()}catch{}},60);
 }
@@ -996,7 +996,7 @@ function ctxMenu(){
     t.artistId&&{label:'Go to Artist',chev:1,onSelect:()=>{closeCtx();openArtist({id:t.artistId,name:t.artist})}},
     ...(t.features||[]).filter(f=>f.id).slice(0,3).map(f=>({label:'Go to '+f.name,chev:1,onSelect:()=>{closeCtx();openArtist({id:f.id,name:f.name})}})),
     t.title&&!t._radio&&{label:'Fix Album…',sub:'Choose the right album (Apple Music)',chev:1,onSelect:()=>{closeCtx();push(albumFixScreen(t))}},
-    t.title&&!t._radio&&{label:'Cover from Apple Music…',sub:'Any country (Japan, Taiwan…)',chev:1,onSelect:()=>{closeCtx();push(regionalScreen(t,'cover'))}},
+    t.title&&!t._radio&&{label:'Search for Cover…',sub:'Type it yourself — pick the region',chev:1,onSelect:()=>{closeCtx();push(coverSearchScreen(t,'cover'))}},
     t.albumId&&{label:'Change Album Cover',sub:'Pick another cover (fanart.tv, Apple…)',onSelect:()=>{closeCtx();cycleAlbumCover(t)}},
     t.albumId&&{label:'Go to Album',chev:1,onSelect:()=>{closeCtx();openAlbum({id:t.artistId,name:t.artist},{id:t.albumId,title:t.album||'Album','primary-type':t.albumType})}},
     t.artistId&&{label:'More by '+t.artist,chev:1,onSelect:()=>{closeCtx();openMix('This Is '+t.artist,()=>artistMix({id:t.artistId,name:t.artist},'top'))}},
@@ -1200,7 +1200,7 @@ function settingsMenu(){
 }
 
 /* ═════════ search ═════════ */
-function submitSearch(){const s=scr();if(!s||s.type!=='search')return;const q=($('#q')&&$('#q').value||s.q||'').trim();if(!q){toast('Type something to search');return}try{document.activeElement.blur()}catch{}if(s.pickCb){pickSearch(q,s.pickCb);return}doSearch(q)}
+function submitSearch(){const s=scr();if(!s||s.type!=='search')return;const q=($('#q')&&$('#q').value||s.q||'').trim();if(!q){toast('Type something to search');return}try{document.activeElement.blur()}catch{}if(s.textCb){s.textCb(q);return}if(s.pickCb){pickSearch(q,s.pickCb);return}doSearch(q)}
 async function doSearch(q){
   saveSearch(q);
   const ph={type:'loading',title:'Searching',msg:'"'+q+'"'}; push(ph);
@@ -1443,7 +1443,7 @@ function renderSpell(s,vp){
 function spellSelect(s){
   const ch=CHARS[s.ci]; tick();
   if(ch==='⌫') s.text=s.text.slice(0,-1);
-  else if(ch==='✓'){if(!s.text.trim()){toast('Spell something first');return}if(s.pickCb){pickSearch(s.text.trim(),s.pickCb);return}doSearch(s.text.trim());return}
+  else if(ch==='✓'){if(!s.text.trim()){toast('Spell something first');return}if(s.textCb){s.textCb(s.text.trim());return}if(s.pickCb){pickSearch(s.text.trim(),s.pickCb);return}doSearch(s.text.trim());return}
   else s.text+=ch;
   renderSpell(s,$('#viewport'));
 }
@@ -3697,6 +3697,27 @@ const RX=(()=>{
   }
   const stripEdition=s=>String(s||'').replace(/\s*[\(\[](?:deluxe|expanded|special|bonus|anniversary|platinum|super deluxe|collector'?s|international|tour|target|japan|yearbook|standard)[^)\]]*[\)\]]\s*$/i,'').trim();
   const COMP_RE=/\b(greatest hits|best of|essentials?|now that|top hits|workout|tribute|karaoke|\d{4} hits|hits \d{4}|number ones|club hits|summer hits|party hits|various artists)\b/i;
+  async function searchItunesAlbums(term,limit,country){
+    const p={term,media:'music',entity:'album',limit:String(limit)}; if(country&&String(country).toLowerCase()!=='us') p.country=String(country).toUpperCase();
+    const data=await itQ(()=>apiJson('https://itunes.apple.com/search?'+new URLSearchParams(p)));
+    return ((data&&data.results)||[]).filter(x=>x.collectionName);
+  }
+  async function lookupItunesAlbum(id,country){                      // from a pasted music.apple.com / itunes.apple.com link
+    const p={id:String(id)}; if(country&&String(country).toLowerCase()!=='us') p.country=String(country).toUpperCase();
+    const data=await itQ(()=>apiJson('https://itunes.apple.com/lookup?'+new URLSearchParams(p)));
+    return ((data&&data.results)||[]).filter(x=>x.collectionName);
+  }
+  function albumsOf(results,country){
+    const out=[], seen=new Set(), cc=String(country||'us').toLowerCase();
+    (results||[]).forEach(r=>{
+      const rc=clean(r.collectionName); if(!rc) return;
+      const type=/\s-\sSingle$/i.test(rc)?'Single':/\s-\sEP$/i.test(rc)?'EP':'Album', full=rc.replace(/\s+-\s+(Single|EP)$/i,''), k=normalizeText(full)+'|'+normalizeText(r.artistName)+'|'+type; if(seen.has(k)) return; seen.add(k);
+      const a100=r.artworkUrl100||'', big=a100.replace(/\/\d+x\d+bb(-\d+)?\.(jpg|png|webp)$/i,'/1000x1000bb.jpg');
+      out.push({name:stripEdition(full),full,type,year:r.releaseDate?String(r.releaseDate).slice(0,4):'',artist:r.artistName||'',country:cc,comp:COMP_RE.test(rc),
+        artwork:a100.replace(/\/\d+x\d+bb(-\d+)?\.(jpg|png|webp)$/i,'/600x600bb.jpg'),art1000:big});
+    });
+    return out;
+  }
   // Every release of a song in one storefront, with edition names kept ("Take Me Home (Japan Deluxe Edition)") and larger cover art
   function releasesOf(results,want,country){
     const wantT=titleCore(want.title), wantMain=normalizeText(want.main), out=[], seen=new Set();
@@ -3713,7 +3734,7 @@ const RX=(()=>{
   }
   const cacheKey=want=>normalizeText(want.main)+'|'+normalizeText(want.title)+'|'+want.chips.map(c=>c.kind).sort().join(',');
   return {cfg,clean,normalizeText,uniq,tokenOverlap,parseArtistCredit,parseTitle,classifyTag,sortChips,chipSuffix,sanitizeTrack,isStationBreak,
-    titleCore,dice,stripEdition,releasesOf,jsonp,apiJson,searchItunes,scoreItunes,scoreItunesLoose,pickItunes,deezerExplicit,lookupApple,learnStyle,prefersClean,mergeChips,cacheKey};
+    titleCore,dice,stripEdition,releasesOf,albumsOf,searchItunesAlbums,lookupItunesAlbum,jsonp,apiJson,searchItunes,scoreItunes,scoreItunesLoose,pickItunes,deezerExplicit,lookupApple,learnStyle,prefersClean,mergeChips,cacheKey};
 })();
 RX.cfg.apple=prefs.rxApple!==false; RX.cfg.explicitCheck=prefs.rxExplicit!==false;
 
@@ -4084,7 +4105,8 @@ function regionPicker(cur,onPick){
   return listScreen('Apple Music region',()=>RX_REGIONS.map(([cc,name])=>({label:name,sub:cc.toUpperCase()+(cc===cur?' · \u2713 Selected':''),onSelect:()=>onPick(cc)})),{rowH:'two'});
 }
 async function applyCoverChoice(t,a){
-  const url=a.art1000||a.artwork; if(!url){toast('No cover');return}
+  let url=a.art1000||a.artwork; if(!url){toast('No cover');return}
+  if(!(await imgOk(url,4000))){if(a.artwork&&a.artwork!==url&&await imgOk(a.artwork,4000))url=a.artwork;else{toast('That image didn\u2019t load');return}}
   if(t.albumId){
     localStorage.setItem('hz_art_override:'+t.albumId,url);
     [...albumMem.keys()].forEach(k=>{if(k.startsWith(t.albumId+'|'))albumMem.delete(k)}); tArtMem.delete(t.albumId);
@@ -4098,7 +4120,8 @@ function regionalScreen(t,mode,cc0){
   const rowOf=a=>({label:a.full,sub:a.type+(a.year?' · '+a.year:'')+' · '+a.country.toUpperCase()+(a.comp?' · compilation':'')+(mode==='album'&&albSim(a.name,t.album||'')>=.85?' · current':''),
     art:()=>Promise.resolve(a.artwork||null),onSelect:()=>{(mode==='cover'?applyCoverChoice:applyAlbumChoice)(t,a);back()}});
   const sc=listScreen(mode==='cover'?'Pick the right cover':'Pick the right album',()=>{
-    const head=[{label:'Apple Music region',sub:regionName(cc)+' \u2014 tap to change',value:()=>cc.toUpperCase(),chev:1,onSelect:()=>push(regionPicker(cc,pick=>{prefs.rxRegion=pick;savePrefs();back();back();push(regionalScreen(t,mode,pick))}))},
+    const head=[{label:'Search for it yourself…',sub:'Type any album name — you choose',chev:1,onSelect:()=>push(coverSearchScreen(t,mode))},
+      {label:'Apple Music region',sub:regionName(cc)+' \u2014 tap to change',value:()=>cc.toUpperCase(),chev:1,onSelect:()=>push(regionPicker(cc,pick=>{prefs.rxRegion=pick;savePrefs();back();back();push(regionalScreen(t,mode,pick))}))},
       {label:'Try every region',sub:'Japan, Taiwan, Korea, UK, Germany\u2026',onSelect:()=>loadAll()}];
     const body=st.rows.length?st.rows:[{label:st.loading?'Looking up\u2026':'Nothing found',sub:st.note||regionName(cc),onSelect:()=>{}}];
     return [...head,...body,...(mode==='album'?[{label:'Keep "'+(t.album||'current')+'"',sub:'No change',onSelect:()=>back()}]:[])];
@@ -4116,6 +4139,69 @@ function regionalScreen(t,mode,cc0){
       redraw();
     }
     st.loading=false; st.note=st.rows.length?'':'No other regions have it'; redraw();
+  }
+  return sc;
+}
+
+// ───────── type the album yourself and pick the cover (like Apple Music Artwork Finder / Music Hoarders) ─────────
+const COVER_SOURCES=[['apple','Apple Music'],['deezer','Deezer'],['mb','MusicBrainz / Cover Art Archive']];
+const srcTag=a=>({dz:'DEEZER',mb:'MB',url:'LINK'}[a.country]||String(a.country||'').toUpperCase());
+function openLink(url){try{window.open(url,'_blank','noopener')}catch{}toast('Opening '+url.replace(/^https?:\/\//,'').split('/')[0])}
+function textEntryMenu(title,initial,cb){
+  const done=q=>{back();back();cb(q)};                                       // close the entry screen and this menu
+  return listScreen(title,[
+    {label:'Type with Keyboard',sub:'Use your keyboard',chev:1,onSelect:()=>push({type:'search',title,label:title,ph:'Album name, Apple Music link or image link',q:initial,textCb:done})},
+    {label:'Spell with Wheel',sub:'iPod-style text entry',chev:1,onSelect:()=>{const sp=spellScreen();sp.title=title;sp.text=initial||'';sp.textCb=done;push(sp)}}
+  ],{rowH:'two'});
+}
+async function coverSearch(q,src,cc){
+  q=String(q||'').trim(); if(!q) return [];
+  if(/^https?:\/\/\S+$/i.test(q)){
+    const m=q.match(/\.apple\.com\/([a-z]{2})\/album\/(?:[^\/?#]+\/)?(?:id)?(\d+)/i);                 // a pasted Apple Music link
+    if(m) return RX.albumsOf(await RX.lookupItunesAlbum(m[2],m[1]),m[1]);
+    if(/\.(jpe?g|png|webp|gif)(\?\S*)?$/i.test(q)||/mzstatic|coverartarchive|dzcdn|bcbits|scdn\.co|ytimg|lastfm|discogs/i.test(q))     // a pasted image link (e.g. from Music Hoarders)
+      return [{name:'This image',full:'This image',type:'Album',year:'',country:'url',artist:'Pasted link',artwork:q,art1000:q}];
+  }
+  if(src==='deezer'){
+    const d=await RX.apiJson('https://api.deezer.com/search/album?limit=40&q='+enc(q));
+    return ((d&&d.data)||[]).map(x=>({name:RX.stripEdition(x.title),full:x.title,type:x.record_type==='single'?'Single':x.record_type==='ep'?'EP':'Album',year:'',country:'dz',artist:(x.artist&&x.artist.name)||'',artwork:x.cover_big||x.cover_medium||'',art1000:x.cover_xl||x.cover_big||''}));
+  }
+  if(src==='mb'){
+    const tok=q.split(/\s+/).map(w=>w.replace(/["\\()~^:\[\]{}!+\-&|]/g,'')).filter(w=>w.length>1).slice(0,6);
+    if(!tok.length) return [];
+    const d=await mb('release-group/?query='+enc(tok.map(w=>'(releasegroup:'+w+' OR artist:'+w+')').join(' AND '))+'&limit=30&fmt=json');
+    return ((d&&d['release-groups'])||[]).map(g=>({name:g.title,full:g.title,type:g['primary-type']||'Album',year:String(g['first-release-date']||'').slice(0,4),country:'mb',artist:creditsOf(g['artist-credit']).artist,
+      artwork:'https://coverartarchive.org/release-group/'+g.id+'/front-500',art1000:'https://coverartarchive.org/release-group/'+g.id+'/front-1200'}));
+  }
+  return RX.albumsOf(await RX.searchItunesAlbums(q,50,cc),cc);
+}
+// mode 'cover' = only change the picture; mode 'album' = also move the song to the album you pick
+function coverSearchScreen(t,mode){
+  const baseAlbum=String(t.album||'').replace(/\s*[\(\[][^\)\]]*[\)\]]\s*$/,'').trim();
+  const st={q:[mainArtistOf(t.artist||''),baseAlbum].filter(Boolean).join(' '),cc:prefs.rxRegion||'us',src:prefs.rxCoverSrc||'apple',rows:[],busy:false,ran:false,note:'',tok:0};
+  const srcName=()=>(COVER_SOURCES.find(s=>s[0]===st.src)||COVER_SOURCES[0])[1];
+  const rowOf=a=>({label:a.full,sub:[a.artist,a.type,a.year,srcTag(a)].filter(Boolean).join(' · ')+(a.comp?' · compilation':''),art:()=>Promise.resolve(a.artwork||a.art1000||null),
+    onSelect:()=>{(mode==='cover'?applyCoverChoice:applyAlbumChoice)(t,a);back()}});
+  const sc=listScreen(mode==='album'?'Search albums':'Search covers',()=>{
+    const rows=[
+      {label:'Search',sub:st.q?'\u201c'+st.q+'\u201d':'Tap to type an album name',value:()=>'\u2315',chev:1,onSelect:()=>push(textEntryMenu('Search for a cover',st.q,q=>{st.q=q;run()}))},
+      {label:'Source',sub:'Where to look',value:()=>srcName(),onSelect:()=>{const i=COVER_SOURCES.findIndex(s=>s[0]===st.src);st.src=COVER_SOURCES[(i+1)%COVER_SOURCES.length][0];prefs.rxCoverSrc=st.src;savePrefs();if(st.ran)run();else render()}}];
+    if(st.src==='apple') rows.push({label:'Region',sub:regionName(st.cc)+' \u2014 tap to change',value:()=>st.cc.toUpperCase(),chev:1,onSelect:()=>push(regionPicker(st.cc,cc=>{st.cc=cc;prefs.rxRegion=cc;savePrefs();back();if(st.ran)run();else render()}))});
+    rows.push(...(st.rows.length?st.rows:[{label:st.busy?'Searching\u2026':st.ran?'Nothing found':'Pick a region, type an album name, and search',sub:st.note||'You can also paste an Apple Music link or an image link',onSelect:()=>{}}]));
+    if(mode==='cover') rows.push({label:'Suggested for this song',sub:'Editions of this song in each region',chev:1,onSelect:()=>push(regionalScreen(t,'cover'))});
+    rows.push({label:'Open Apple Music Artwork Finder',sub:'bendodson.com \u2014 copy an image link from there',onSelect:()=>openLink('https://bendodson.com/projects/apple-music-artwork-finder/')},
+              {label:'Open Music Hoarders Covers',sub:'covers.musichoarders.xyz \u2014 many sources',onSelect:()=>openLink('https://covers.musichoarders.xyz/')});
+    return rows;
+  },{rowH:'two',preview:true});
+  async function run(){
+    const my=++st.tok; st.busy=true; st.ran=true; st.rows=[]; st.note=''; if(scr()===sc) render();
+    try{
+      let list=await coverSearch(st.q,st.src,st.cc);
+      if(mode==='album') list=list.filter(a=>a.country!=='url');                    // an image link can't name an album
+      if(my!==st.tok) return;
+      st.rows=list.map(rowOf); st.note=list.length?'':'No results for \u201c'+st.q+'\u201d';
+    }catch{if(my!==st.tok) return; st.note='Couldn\u2019t reach '+srcName()}
+    st.busy=false; if(scr()===sc) render();
   }
   return sc;
 }
