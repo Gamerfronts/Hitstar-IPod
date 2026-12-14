@@ -468,10 +468,10 @@ function artistPhoto(a){
   return photoMem.get(a.id);
 }
 const albumMem=new Map();
-function albumArt(rgId,artistId,releaseId=null,multi=false){
-  const k=rgId+'|'+(releaseId||'');
+function albumArt(rgId,artistId,releaseId=null,multi=false,skipOv=false){
+  const k=rgId+'|'+(releaseId||'')+(skipOv?'|n':'');
   if(!albumMem.has(k)) albumMem.set(k,(async()=>{
-    const ov=getArtOv(rgId); if(ov) return ov;
+    const ov=(multi&&releaseId)?getArtOv('rel:'+releaseId):(skipOv?null:getArtOv(rgId)); if(ov) return ov;      // edition → its own cover only; regular album → the album-level cover
     if(multi&&releaseId){const u='https://coverartarchive.org/release/'+releaseId+'/front';if(await imgOk(u)) return u}
     if(artistId){try{const fd=await fanart(artistId);const u=fd.albums&&fd.albums[rgId]&&fd.albums[rgId].albumcover&&fd.albums[rgId].albumcover[0]&&fd.albums[rgId].albumcover[0].url;if(u) return u}catch{}}
     if(releaseId){const u='https://coverartarchive.org/release/'+releaseId+'/front';if(await imgOk(u)) return u}
@@ -486,7 +486,8 @@ function albumArt(rgId,artistId,releaseId=null,multi=false){
 const tArtMem=new Map();
 function trackArt(t){
   const ovt=getArtOv('trk:'+vkey(t)); if(ovt) return Promise.resolve(ovt);                                          // a cover set for just this song
-  if(t.album&&!(t.albumId&&getArtOv(t.albumId))){const nk=albumNameKey(t);if(nk){const ova=getArtOv('alb:'+nk);if(ova) return Promise.resolve(ova)}}   // a cover set for the whole album
+  {const nk=albumNameKey(t);if(nk){const ova=getArtOv('alb:'+nk);if(ova) return Promise.resolve(ova)}}              // a cover set for this version of the album
+  if(t.albumId&&isEditionAlbum(t)&&getArtOv(t.albumId)) return albumArt(t.albumId,t.artistId,t.releaseId||null,!!t.releaseId,true).catch(()=>null);   // the regular album's cover doesn't apply to an edition
   if(!t._fxChecked){t._fxChecked=true;const fx=artGet('ipod_albfix:'+vkey(t));if(fx&&fx.album)Object.assign(t,fx)}                     // an album you picked by hand
   if(isCompAlbum(t)&&!t._cfix){t._cfix=true;return betterAlbum(t).then(()=>{if(nowT===t)refreshNow();return trackArt(t)}).catch(()=>trackArt(t))}
   ensureLinked(t);
@@ -2351,7 +2352,7 @@ function openAlbum(artist,rg,releaseId){
           {label:'▶ Play',onSelect:()=>{shuffleOn=false;updateSb();playFrom(tracks,0)}},
           {label:'⤮ Shuffle',onSelect:()=>{shuffleOn=true;updateSb();playFrom(tracks,Math.floor(Math.random()*tracks.length))}},
           {label:'＋ Get',onSelect:()=>addAllToPlaylist(rg.title||'Album',tracks)},
-          {label:'🖼 Cover',onSelect:()=>push(coverSearchScreen({title:'',artist:artist.name,artistId:artist.id,album:rg.title||'',albumId:rg.id,features:[]},'cover',{scope:'album'}))}]},
+          {label:'🖼 Cover',onSelect:()=>push(coverSearchScreen({title:'',artist:artist.name,artistId:artist.id,album:rg.title||'',albumId:rg.id,releaseId:releaseId||null,features:[]},'cover',{scope:'album'}))}]},
         {key:'songs',kind:'songs',title:'Tracks',items:tracks.map((t,i)=>({rank:i+1,title:t.title,sub0:artistLine(t)!==artist.name?artistLine(t):'',sub:isHiddenTrack(t)?'Hidden':(artistLine(t)!==artist.name?artistLine(t):''),dur:t.duration?fmt(t.duration):'',track:t,onSelect:()=>playFrom(tracks,i)}))},
         {key:'more',kind:'rows',items:[{label:'More by '+artist.name,chev:1,onSelect:()=>openArtist(artist)}]}];
       upd();
@@ -3965,11 +3966,11 @@ async function albumCoverChoices(t){
 async function cycleAlbumCover(t){
   if(!t||!t.albumId){toast('No album to change');return}
   const list=await albumCoverChoices(t); if(list.length<2){toast('Only one cover found');return}
-  const key='hz_art_override:'+t.albumId, cur=getArtOv(t.albumId)||await albumArt(t.albumId,t.artistId).catch(()=>null);
+  const keys=coverKeys(t), cur=keys.map(getArtOv).find(Boolean)||await albumArt(t.albumId,t.artistId,t.releaseId||null,!!t.releaseId).catch(()=>null);
   let i=list.indexOf(cur), msg='';
   for(let idx=i+1;idx<=list.length;idx++){
-    if(idx>=list.length){localStorage.removeItem(key);const n0=albumNameKey(t);if(n0)localStorage.removeItem('hz_art_override:alb:'+n0);msg='Original cover';break}                           // around the loop → back to the default
-    if(await imgOk(list[idx],3500)){localStorage.setItem(key,list[idx]);const n1=albumNameKey(t);if(n1)localStorage.setItem('hz_art_override:alb:'+n1,list[idx]);msg='Cover '+(idx+1)+' of '+list.length;break}
+    if(idx>=list.length){keys.forEach(k=>localStorage.removeItem('hz_art_override:'+k));msg='Original cover';break}                           // around the loop → back to the default
+    if(await imgOk(list[idx],3500)){keys.forEach(k=>localStorage.setItem('hz_art_override:'+k,list[idx]));msg='Cover '+(idx+1)+' of '+list.length;break}
   }
   [...albumMem.keys()].forEach(k=>{if(k.startsWith(t.albumId+'|'))albumMem.delete(k)}); tArtMem.delete(t.albumId); tArtMem.forEach((v,k)=>{if(k===t.albumId)tArtMem.delete(k)});
   npArtFor=null; refreshNow(); const s=scr(); if(s&&(s.type==='list'||s.type==='flow')) render(); toast(msg||'No other cover');
@@ -4110,10 +4111,14 @@ function regionPicker(cur,onPick){
 }
 // A cover can apply to the WHOLE ALBUM (every song on it, however it's linked: by its MusicBrainz album and by artist + album name,
 // so other editions and unlinked songs follow too) or to just THIS SONG.
-const albumNameKey=t=>{const al=albKey(t.album||'');return al?norm2(canonName(mainArtistOf(t.artist||'')))+'::'+al:''};
+// Covers belong to one VERSION: the regular album, or one edition (Deluxe / Special / Japan…). Editions are separate releases inside the same
+// MusicBrainz album, so each edition gets its own keys and never shares a cover with the regular version (or another edition).
+const albumNameKey=t=>{const al=nz(t.album||'');return al?norm2(canonName(mainArtistOf(t.artist||'')))+'::'+al:''};
+const isEditionAlbum=t=>!!(t&&(t.releaseId||(t.album&&ED_RE.test(t.album))));
+const coverKeys=t=>{const k=[],nk=albumNameKey(t);if(nk)k.push('alb:'+nk);if(isEditionAlbum(t)){if(t.releaseId)k.push('rel:'+t.releaseId)}else if(t.albumId)k.push(t.albumId);return k};
 async function refreshAlbumHead(t){
   const s=scr(); if(!(s&&s.type==='store'&&s.isAlbum&&s.blocks[0]&&s.blocks[0].kind==='albumhead'&&t.albumId)) return;
-  try{s.blocks[0].art=await albumArt(t.albumId,t.artistId)}catch{} if(stack.includes(s)) refreshStore(s);
+  try{s.blocks[0].art=await albumArt(t.albumId,t.artistId,t.releaseId||null,!!t.releaseId)}catch{} if(stack.includes(s)) refreshStore(s);
 }
 function coverRefresh(t){
   [...albumMem.keys()].forEach(k=>{if(t.albumId&&k.startsWith(t.albumId+'|'))albumMem.delete(k)}); tArtMem.clear();
@@ -4125,18 +4130,14 @@ async function applyCoverChoice(t,a,scope){
   if(!(await imgOk(url,4000))){if(a.artwork&&a.artwork!==url&&await imgOk(a.artwork,4000))url=a.artwork;else{toast('That image didn\u2019t load');return}}
   const set=k=>{try{localStorage.setItem('hz_art_override:'+k,url)}catch{}};
   if(scope==='song') set('trk:'+vkey(t));
-  else{
-    if(t.albumId) set(t.albumId);
-    const nk=albumNameKey(t); if(nk) set('alb:'+nk);
-    if(!t.albumId&&!nk) t.albumArt=url;
-  }
+  else{const ks=coverKeys(t);ks.forEach(set);if(!ks.length) t.albumArt=url}
   coverRefresh(t);
-  toast((scope==='song'?'Cover for this song: ':'Cover for the whole album: ')+a.full+' ('+srcTag(a)+')');
+  toast((scope==='song'?'Cover for this song: ':isEditionAlbum(t)?'Cover for this edition only: ':'Cover for the album: ')+a.full+' ('+srcTag(a)+')');
 }
 function resetCover(t,scope){
   const del=k=>{try{localStorage.removeItem('hz_art_override:'+k)}catch{}};
   if(scope==='song') del('trk:'+vkey(t));
-  else{if(t.albumId) del(t.albumId);const nk=albumNameKey(t);if(nk) del('alb:'+nk)}
+  else coverKeys(t).forEach(del);
   coverRefresh(t); toast('Original cover restored');
 }
 // mode 'album' = fix which album the song is on; mode 'cover' = only swap the cover picture
