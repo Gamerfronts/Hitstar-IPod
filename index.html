@@ -545,7 +545,7 @@ const artistLine=t=>dedupeBy([canonName(t.artist),...(t.features||[]).map(f=>can
 /* ═════════ library (shared localStorage keys with the main app) ═════════ */
 const vkey=t=>(t.title||'').toLowerCase().trim()+'::'+(t.artist||'').toLowerCase().trim();
 const sameT=(a,b)=>!!a&&!!b&&vkey(a)===vkey(b);
-const slim=t=>{const o={...t};delete o._art;delete o._force;delete o._counted;delete o._radio;delete o._radioSaved;delete o._cands;delete o._match;delete o._nonSong;delete o._rk;delete o._savedKey;delete o._apple;delete o._baseChips;delete o._tail;delete o._enr;delete o._cfix;delete o._linked;delete o._fromApple;delete o._fxChecked;delete o._cv;return o};
+const slim=t=>{const o={...t};delete o._art;delete o._force;delete o._counted;delete o._radio;delete o._radioSaved;delete o._cands;delete o._match;delete o._nonSong;delete o._rk;delete o._savedKey;delete o._apple;delete o._baseChips;delete o._tail;delete o._enr;delete o._cfix;delete o._linked;delete o._fromApple;delete o._fxChecked;delete o._cv;delete o._rawKey;delete o._manual;return o};
 const getFavs=()=>jget('favorites',[]), getRecent=()=>jget('recent',[]), getPls=()=>jget('playlists',{});
 const isFav=t=>!!t&&getFavs().some(x=>sameT(x,t));
 function toggleFav(t){let f=getFavs();if(f.some(x=>sameT(x,t))){f=f.filter(x=>!sameT(x,t));toast('Removed from Favorites')}else{f.unshift(slim(t));toast('Added to Favorites ♥')}jset('favorites',f)}
@@ -1016,7 +1016,7 @@ function ctxMenu(){
     t.artistId&&{label:'More by '+t.artist,chev:1,onSelect:()=>{closeCtx();openMix('This Is '+t.artist,()=>artistMix({id:t.artistId,name:t.artist},'top'))}},
     {label:'Lyrics',chev:1,onSelect:()=>{closeCtx();openLyrics(t)}},
     isNow&&!radioOn&&{label:'Video',chev:1,onSelect:()=>{closeCtx();openVideo()}},
-    isNow&&radioOn&&nowT&&nowT._cands&&nowT._cands.length>0&&{label:'Fix Song Match',chev:1,onSelect:()=>{closeCtx();push(radioFixList(nowT))}},
+    isNow&&radioOn&&nowT&&!nowT._nonSong&&{label:'Fix Song…',sub:'Right name, album or cover',chev:1,onSelect:()=>{closeCtx();push(radioFixSongScreen(nowT))}},
     isNow&&radioOn&&nowT&&!nowT._nonSong&&{label:'Play Full Song',sub:'On YouTube',onSelect:()=>{closeCtx();playFrom([slim(nowT)],0)}},
     isNow&&radioOn&&{label:'Just Played',chev:1,onSelect:()=>{closeCtx();push(radioHistoryScreen())}},
     isNow&&radioOn&&radioInfo&&{label:isRadioFav(radioInfo)?'Remove Station from Favorites':'Add Station to Favorites',onSelect:()=>{toggleRadioFav(radioInfo);closeCtx();toast(isRadioFav(radioInfo)?'Station added to favorites':'Station removed')}},
@@ -3771,7 +3771,10 @@ function onRadioMeta(artist,title,alb){
   const pf=parseIncoming(san.artist,rt);
   RX.learnStyle(radioInfo&&radioInfo.url,pf.chips);
   const t={title:pf.title||rt,artist:pf.artist||stA,album:alb||'',features:pf.feats.map(name=>({name,id:null})),albumId:null,artistId:null,duration:0,youtubeId:null,_radio:true,_year:'',_match:null,_baseChips:pf.chips,_chips:pf.chips,_explicit:pf.chips.some(c=>c.kind==='explicit'),_tail:tail,_nonSong:brk};
-  nowT=t; queue=[t]; qi=0; refreshNow(); setMedia(t,null);
+  t._rawKey=key; nowT=t; queue=[t]; qi=0;
+  const fx=jget('ipod_radiofix',{})[key];
+  if(fx){Object.assign(t,fx,{_match:'ok',_fixed:true,_nonSong:false});refreshNow();setMedia(t,null);resolveFeatureIds(t).then(()=>refreshNow());radioSaveSong(t);radioPushHist(t);return}
+  refreshNow(); setMedia(t,null);
   radioLookup(t,key);
 }
 // ───────── Matching what the station says is playing to the real song ─────────
@@ -3866,7 +3869,7 @@ function applyRadioCand(t,c){
   t.title=c.title; t.artist=c.artist||t.artist; t.artistId=c.artistId||t.artistId; t.features=mergeFeats(c.features,[]);
   t.albumId=c.albumId; t.album=c.album||''; t.albumType=c.albumType||'Album';
   t._year=c.year||''; t.albumArt=c.albumId?'https://coverartarchive.org/release-group/'+c.albumId+'/front':null; if(c.length) t.duration=c.length/1000;
-  t._match='ok'; refreshNow(); setMedia(t,null); radioSaveSong(t,true); radioPushHist(t);
+  t._match='ok'; t._fixed=true; refreshNow(); setMedia(t,null); radioRememberFix(t); radioSaveSong(t,true); radioPushHist(t);
 }
 function radioFixList(t){
   return listScreen('Pick the right song',()=>[
@@ -4096,6 +4099,7 @@ async function applyAlbumChoice(t,a){
   }
   artSet('ipod_albfix:'+k,{albumId:t.albumId,album:t.album,albumType:t.albumType,albumArt:t.albumArt,_year:t._year||''});
   npArtFor=null; refreshNow(); toast('Album: '+t.album);
+  if(t._radio){radioRememberFix(t);radioSaveSong(t,true);radioPushHist(t)}
 }
 function albumFixScreen(t){return regionalScreen(t,'album')}
 
@@ -4269,6 +4273,64 @@ function coverSearchScreen(t,mode,opts){
     st.busy=false; if(scr()===sc) render();
   }
   return sc;
+}
+
+// ───────── Fix Song… (live radio): search the right song, edit the name, pick the album / cover — and it's remembered ─────────
+async function songSearchCombined(q){
+  q=String(q||'').trim(); if(!q) return [];
+  const [r,ap]=await Promise.all([
+    mb('recording/?query='+enc(lucene('recording',q))+'&limit=60&fmt=json').catch(()=>({recordings:[]})),
+    RX.cfg.apple?Promise.race([RX.searchItunes(q,25),sleep(4500).then(()=>[])]).catch(()=>[]):Promise.resolve([])]);
+  const skey=t=>nz(cleanTitle(t.title))+'|'+nz(mainArtistOf(t.artist));
+  const mbT=rankRec((r.recordings||[]).filter(x=>x.title)).slice(0,40).map(trackFromRec), apT=(ap||[]).map(appleToTrack).filter(Boolean);
+  const aIdx=new Map(); apT.forEach((t,i)=>{if(!aIdx.has(skey(t)))aIdx.set(skey(t),i)}); const mKeys=new Set(mbT.map(skey));
+  const relv=t=>Math.max(titleSim(q,t.title),titleSim(q,t.artist+' '+t.title),titleSim(q,t.title+' '+t.artist),titleSim(q,t.artist)*.85), bonus=i=>.05*(1-Math.min(i,25)/25);
+  const ranked=[...mbT.map(t=>({t,s:relv(t)+.03+(aIdx.has(skey(t))?.2+bonus(aIdx.get(skey(t))):0)})),...apT.map((t,i)=>({t,s:relv(t)+.08+bonus(i)+(t.album?.01:0)})).filter(x=>!mKeys.has(skey(x.t)))].sort((a,b)=>b.s-a.s||((b.t._pop||0)-(a.t._pop||0)));
+  return dedupeBy(ranked,x=>skey(x.t)).slice(0,30).map(x=>x.t);
+}
+// what you fixed is remembered: the next time the station sends the same tags it is shown corrected straight away
+function radioRememberFix(t){
+  if(!t||!t._rawKey) return;
+  const all=jget('ipod_radiofix',{});
+  all[t._rawKey]={title:t.title,artist:t.artist,features:t.features||[],artistId:t.artistId||null,albumId:t.albumId||null,album:t.album||'',albumType:t.albumType||'Album',albumArt:t.albumArt||null,_year:t._year||'',genre:t.genre||'',duration:t.duration||0,_chips:t._chips||[],_explicit:!!t._explicit,_at:Date.now()};
+  const ks=Object.keys(all); if(ks.length>300) ks.sort((a,b)=>all[a]._at-all[b]._at).slice(0,ks.length-300).forEach(k=>delete all[k]);
+  jset('ipod_radiofix',all);
+}
+function radioForgetFix(t){const all=jget('ipod_radiofix',{});if(t&&t._rawKey){delete all[t._rawKey];jset('ipod_radiofix',all)}t._fixed=false;toast('Fix forgotten')}
+async function applyRadioPick(t,tr){
+  const nt={...tr};
+  if(nt._meta){try{await ensureMeta(nt)}catch{}}                           // an Apple Music result: link it to MusicBrainz (artist, album, cover)
+  if(!nt.artistId){try{const a=await resolveArtist(ARTIST_ALIAS[nt.artist]||nt.artist);if(a&&a.id)nt.artistId=a.id}catch{}}
+  Object.assign(t,{title:nt.title,artist:nt.artist,features:nt.features||[],artistId:nt.artistId||null,albumId:nt.albumId||null,album:nt.album||'',albumType:nt.albumType||'Album',albumArt:nt.albumArt||null,
+    _year:nt._year||'',genre:nt.genre||t.genre||'',duration:nt.duration||t.duration||0,_match:'ok',_fixed:true,_nonSong:false});
+  if(nt._chips){t._chips=nt._chips;t._explicit=!!nt._explicit}
+  await resolveFeatureIds(t); radioRememberFix(t); radioSaveSong(t,true); radioPushHist(t); npArtFor=null; refreshNow(); setMedia(t,null); toast('Fixed: '+t.title);
+}
+async function radioRematch(t){                                              // look the corrected names up again (album, year, cover)
+  const key=radioKey; t._cands=null; t._nonSong=false; t._fixed=true; refreshNow();
+  await radioLookup(t,key); t._match=t._match==='none'?'ok':t._match; radioRememberFix(t); radioSaveSong(t,true); refreshNow();
+}
+function songResultsScreen(t,q){
+  let rows=null;
+  const sc=listScreen('Songs for \u201c'+q+'\u201d',()=>rows||[{label:'Searching\u2026',sub:'MusicBrainz + Apple Music',onSelect:()=>{}}],{rowH:'two',preview:true});
+  songSearchCombined(q).then(list=>{
+    rows=list.length?list.map(tr=>({label:tr.title,sub:[artistLine(tr),tr.album,tr._year].filter(Boolean).join(' \u00b7 ')+(tr._explicit?' \u00b7 E':''),art:()=>tr.albumId?albumArt(tr.albumId,tr.artistId):Promise.resolve(tr.albumArt||null),onSelect:()=>{applyRadioPick(t,tr);back();back()}}))
+      :[{label:'No songs found',sub:'Try different words',onSelect:()=>{}}];
+    if(scr()===sc) render();
+  }).catch(()=>{rows=[{label:'Couldn\u2019t search',sub:'Check your connection',onSelect:()=>{}}];if(scr()===sc) render()});
+  return sc;
+}
+function radioFixSongScreen(t){
+  return listScreen('Fix Song',()=>[
+    {label:'Now',sub:[t.title,artistLine(t)].filter(Boolean).join(' \u2014 ')+(t.album?' \u00b7 '+t.album:'')+(t._year?' \u00b7 '+t._year:''),onSelect:()=>{}},
+    {label:'Search for the right song\u2026',sub:'Type the song and artist',chev:1,onSelect:()=>push(textEntryMenu('Find the right song',[t.title,t.artist].filter(Boolean).join(' '),q=>push(songResultsScreen(t,q))))},
+    t._cands&&t._cands.length>0&&{label:'Pick from likely matches',sub:t._cands.length+' guesses',chev:1,onSelect:()=>push(radioFixList(t))},
+    {label:'Edit song title\u2026',sub:t.title,chev:1,onSelect:()=>push(textEntryMenu('Song title',t.title||'',q=>{if(q.trim()){t.title=q.trim();t._manual=true;radioRematch(t)}}))},
+    {label:'Edit artist\u2026',sub:t.artist,chev:1,onSelect:()=>push(textEntryMenu('Artist',t.artist||'',q=>{if(q.trim()){t.artist=q.trim();t._manual=true;t.artistId=null;radioRematch(t)}}))},
+    {label:'Choose the album\u2026',sub:t.album||'Apple Music, any country',chev:1,onSelect:()=>push(regionalScreen(t,'album'))},
+    {label:'Search for a cover\u2026',sub:'Type it yourself',chev:1,onSelect:()=>push(coverSearchScreen(t,'cover'))},
+    t._fixed&&{label:'Forget this fix',sub:'Back to what the station sent',onSelect:()=>{radioForgetFix(t);back()}}
+  ].filter(Boolean),{rowH:'two'});
 }
 const vrank=v=>v==='ok'?2:v==='likely'?1:0;
 const radioWant=t=>({title:t.title,main:t.artist,display:(t.features&&t.features.length)?t.artist+' feat. '+t.features.map(f=>f.name).join(', '):t.artist,album:t.album||'',chips:t._baseChips||[],tail:t._tail||'',preferClean:RX.prefersClean(radioInfo&&radioInfo.url)});
